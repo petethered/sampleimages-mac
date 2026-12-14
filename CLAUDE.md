@@ -70,7 +70,11 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **The menu-bar icon:** `MenuBarExtra` has no drop API. `StatusItemDropTarget` finds this app's `NSStatusBarButton` (in its `NSStatusBarWindow`) and lays a transparent `DropCatcher` over it.
   - The catcher returns nil from `hitTest`, so clicks still open the menu; drags are routed by registered types.
   - It logs only "drag entered" and "drop" at notice level (category `drop`), never the content, so a drag test can be confirmed with `log show --predicate 'subsystem == "com.meezer.capturesampleimages" AND category == "drop"'`.
-- **Dock-stack drags never drop on the icon:** macOS reports them as leaving it at release (entered, then left, then ended, with no prepare; seen live 2026-12-14). Holding any drag over the icon for 0.6 s opens the menu (`springOpen`), and the drop then arrives. Quick Finder drops land on the icon directly.
+- **Dock-stack drags never drop on the icon or the open menu:** macOS reports them as leaving the icon at release (entered, then left, then ended, with no prepare). This was seen live 2026-12-14 and survived four fixes: matching the source's operations, keeping the accepted answer, opening the menu, and an AppKit catcher on the menu.
+  - So a drag over the icon also shows `DropPanel`, a small "Drop here to upload" window just below it.
+  - It's created at launch and only ordered in and out, so it's a known drop target before any drag starts.
+  - It hides once the mouse button is released.
+  - Finder drops land on the icon directly. The web app takes stack drags too.
 - **The open menu** takes drops too (`MenuView.onDrop`), reading the drag pasteboard.
 - **What a drop gives** (`DropReader`, for each pasteboard item, the first that applies):
   1. image files (read, never changed)
