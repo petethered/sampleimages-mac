@@ -119,3 +119,77 @@ let captureJSON = #"""
  "originalUrl":"https://capture.sampleimages.com/i/7fKq2ZxN9mWb4RtY.png?t=abc",
  "context":{"app":"Terminal","window":null,"url":null,"ocr":"","tags":[],"userTags":[],"notes":"","filename":null}}
 """#
+
+/// A scripted CaptureAPI. Each upload takes the next scripted result (the last one repeats).
+final class FakeAPI: CaptureAPI, @unchecked Sendable {
+    enum Upload { case ok(UploadResult), fail(APIError) }
+    let uploads: Locked<[Upload]>
+    let uploadedFilenames = Locked<[String]>([])
+    let fetched = Locked<[String]>([])
+    let shared = Locked<[(String, Bool)]>([])
+    let captureResult: Locked<Result<RemoteCapture, APIError>>
+
+    init(uploads: [Upload] = [.ok(UploadResult(capture: .sample(), existing: false))],
+         capture: Result<RemoteCapture, APIError> = .success(.sample())) {
+        self.uploads = Locked(uploads)
+        captureResult = Locked(capture)
+    }
+
+    var uploadCount: Int { uploadedFilenames.get().count }
+
+    func signIn(email: String, password: String, deviceName: String) async throws -> (token: String, emailVerified: Bool) {
+        ("token", true)
+    }
+
+    func upload(file: Data, mime: String, filename: String, meta: CaptureMeta) async throws -> UploadResult {
+        uploadedFilenames.mutate { $0.append(filename) }
+        let next = uploads.mutate { list -> Upload in list.count > 1 ? list.removeFirst() : list[0] }
+        switch next {
+        case .ok(let result): return result
+        case .fail(let error): throw error
+        }
+    }
+
+    func capture(_ publicId: String) async throws -> RemoteCapture {
+        fetched.mutate { $0.append(publicId) }
+        return try captureResult.get().get()
+    }
+
+    func setShared(_ publicId: String, _ shared: Bool) async throws -> RemoteCapture {
+        self.shared.mutate { $0.append((publicId, shared)) }
+        var c = try captureResult.get().get()
+        c.shared = shared
+        c.url = shared ? c.shareUrl : c.privateUrl
+        return c
+    }
+
+    func me() async throws -> (email: String, emailVerified: Bool) { ("test@example.com", true) }
+}
+
+extension RemoteCapture {
+    static func sample(id: String = "7fKq2ZxN9mWb4RtY", token: String = "abc", shared: Bool = false) -> RemoteCapture {
+        let share = "https://capture.sampleimages.com/i/\(id).png"
+        let priv = "\(share)?t=\(token)"
+        return RemoteCapture(publicId: id, url: shared ? share : priv, shareUrl: share, privateUrl: priv, shared: shared, createdAt: 1_797_273_334)
+    }
+}
+
+extension CaptureRecord {
+    static func sample(id: UUID = UUID(), createdAt: Date = Date(), status: UploadStatus = .queued,
+                       pixelHash: String = UUID().uuidString, kind: CaptureKind = .screenshot,
+                       source: CaptureSource = .clipboard, ocr: String = "", tags: [String] = [],
+                       app: String? = "Terminal", window: String? = nil, url: String? = nil) -> CaptureRecord {
+        CaptureRecord(id: id, createdAt: createdAt, kind: kind, source: source,
+                      meta: CaptureMeta(kind: kind, createdAt: Int(createdAt.timeIntervalSince1970), app: app,
+                                        window: window, url: url, ocr: ocr, tags: tags, filename: nil),
+                      pixelHash: pixelHash, imageFile: "\(id.uuidString).png", thumbFile: "\(id.uuidString).jpg",
+                      mime: "image/png", status: status)
+    }
+}
+
+/// A fresh temporary directory, removed by the caller.
+func tempDir() -> URL {
+    let url = FileManager.default.temporaryDirectory.appending(path: "capture-tests-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
