@@ -68,8 +68,28 @@ private final class DropCatcher: NSView {
         let usable = DropReader.mightAccept(sender.draggingPasteboard)
         accepted = usable ? Self.operation(allowedBy: sender.draggingSourceOperationMask) : []
         log.notice("drag entered the menu-bar icon (usable: \(usable, privacy: .public), source allows: \(sender.draggingSourceOperationMask.rawValue, privacy: .public))")
-        if !accepted.isEmpty { button?.highlight(true) }
+        if !accepted.isEmpty {
+            button?.highlight(true)
+            springOpen()
+        }
         return accepted
+    }
+
+    /// Some sources (Dock stacks) never deliver a drop to a menu-bar icon: macOS reports the
+    /// drag as leaving the icon when it's released. Hovering for a moment opens the menu
+    /// instead, and the open menu takes the drop like any window.
+    private var springTask: Task<Void, Never>?
+    private static let springDelay: Duration = .milliseconds(600)
+
+    private func springOpen() {
+        springTask?.cancel()
+        springTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.springDelay)
+            guard let self, !Task.isCancelled, !self.accepted.isEmpty else { return }
+            self.log.notice("opening the menu for a drag held over the icon")
+            self.button?.highlight(false)
+            self.button?.performClick(nil)
+        }
     }
 
     /// What draggingEntered accepted, answered on every move. (Asking the button whether it's
@@ -94,17 +114,22 @@ private final class DropCatcher: NSView {
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         log.notice("drag left the menu-bar icon")
+        springTask?.cancel()
+        accepted = []
         button?.highlight(false)
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
         log.notice("drag ended (operation: \(sender.draggingSourceOperationMask.rawValue, privacy: .public))")
+        springTask?.cancel()
+        accepted = []
         button?.highlight(false)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         button?.highlight(false)
         log.notice("drop on the menu-bar icon")
+        springTask?.cancel()
         onDrop(sender.draggingPasteboard)
         return true
     }

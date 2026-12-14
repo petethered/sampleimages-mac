@@ -1,5 +1,8 @@
 import CaptureCore
 import SwiftUI
+import os
+
+private let dropLogger = Logger(subsystem: "com.meezer.capturesampleimages", category: "drop")
 
 /// The window that opens from the menu-bar icon (direction C): the newest capture large,
 /// earlier ones as compact rows, then the footer.
@@ -59,6 +62,7 @@ struct MenuView: View {
         // Images dropped on the open menu upload like drops on the icon. SwiftUI hands over
         // item providers; the drag pasteboard still holds everything DropReader reads.
         .onDrop(of: [.fileURL, .image, .url], isTargeted: nil) { _ in
+            dropLogger.notice("drop on the open menu")
             model.ingestDrop(NSPasteboard(name: .drag))
             return true
         }
