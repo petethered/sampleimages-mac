@@ -47,14 +47,26 @@ public final class CaptureEngine {
     @ObservationIgnored private let contextProvider: ContextProvider
     @ObservationIgnored private let writer: ClipboardWriter
     @ObservationIgnored private let clock: () -> Date
+    /// Waits before acting on another device's `capture.created`, so this Mac's own upload
+    /// (whose event can arrive before the upload's response) has landed first.
+    @ObservationIgnored private let settle: @Sendable (Duration) async -> Void
+    /// Work started by realtime events, so tests (and nothing else) can wait for it.
+    @ObservationIgnored private var remoteWork: [Task<Void, Never>] = []
+    /// publicIds being fetched from elsewhere right now.
+    @ObservationIgnored private var fetchingRemote: Set<String> = []
+    @ObservationIgnored private let downloads = DownloadGate(limit: 2)
     @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "engine")
 
     public init(settings: AppSettings, store: LocalStore, queue: UploadQueue, api: CaptureAPI, analyzer: ImageAnalyzing,
                 context: ContextProvider, writer: ClipboardWriter,
-                clock: @escaping () -> Date = { Date() }) {
+                clock: @escaping () -> Date = { Date() },
+                settle: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.settings = settings; self.store = store; self.queue = queue; self.api = api; self.analyzer = analyzer
-        self.contextProvider = context; self.writer = writer; self.clock = clock
+        self.contextProvider = context; self.writer = writer; self.clock = clock; self.settle = settle
     }
+
+    /// How long a `capture.created` from elsewhere waits before it's fetched.
+    public static let echoSettle: Duration = .seconds(3)
 
     public func reload() async {
         records = await store.records()
@@ -144,6 +156,9 @@ public final class CaptureEngine {
 
     /// Called by the upload queue whenever a record changes.
     public func recordDidChange(_ record: CaptureRecord) async {
+        if record.status == .uploaded, let publicId = record.remote?.publicId {
+            await dropRemoteCopies(of: publicId, keeping: record.id)
+        }
         await reload()
         guard let deadline = record.copyURLWhenUploadedBy else { return }
         switch record.status {
@@ -259,6 +274,126 @@ public final class CaptureEngine {
     public func announce(_ message: String) {
         hudMessage = message
         hudMessageID += 1
+    }
+
+    // MARK: - Realtime (captures made elsewhere)
+
+    /// Acts on a change notice from the account's channel. Fetching and downloading run in
+    /// the background, at most two downloads at once; deletes happen straight away.
+    public func apply(_ event: RealtimeEvent) async {
+        guard let publicId = event.publicId else { return }
+        switch event.kind {
+        case .created: track { await self.addRemote(publicId, known: nil, settleFirst: true) }
+        case .updated: track { await self.refreshRemote(publicId) }
+        case .deleted: await removeRemote(publicId)
+        case .settings: break
+        }
+    }
+
+    /// After (re)connecting: adds the account's newest captures this Mac is missing, as long
+    /// as they're newer than the oldest one it keeps (or any, when it keeps none).
+    public func catchUp() async {
+        guard let recent = try? await api.recentCaptures(limit: Self.recentCount) else { return }
+        let records = await store.records()
+        let oldest = records.last?.createdAt
+        for capture in recent where !records.contains(where: { $0.remote?.publicId == capture.publicId }) {
+            if let oldest, Date(timeIntervalSince1970: TimeInterval(capture.createdAt)) <= oldest { continue }
+            track { await self.addRemote(capture.publicId, known: capture, settleFirst: false) }
+        }
+    }
+
+    /// Waits for every fetch and download realtime events have started.
+    public func waitForRemoteWork() async {
+        while !remoteWork.isEmpty {
+            let pending = remoteWork
+            remoteWork = []
+            for task in pending { await task.value }
+        }
+    }
+
+    private func track(_ work: @escaping @MainActor () async -> Void) {
+        remoteWork.removeAll { $0.isCancelled }
+        remoteWork.append(Task { await work() })
+    }
+
+    private func hasRecord(for publicId: String) async -> Bool {
+        await store.records().contains { $0.remote?.publicId == publicId }
+    }
+
+    private func addRemote(_ publicId: String, known: RemoteCapture?, settleFirst: Bool) async {
+        guard fetchingRemote.insert(publicId).inserted else { return }
+        defer { fetchingRemote.remove(publicId) }
+        if await hasRecord(for: publicId) { return }
+        if settleFirst {
+            await settle(Self.echoSettle)
+            if await hasRecord(for: publicId) { return }
+        }
+        let remote: RemoteCapture
+        if let known {
+            remote = known
+        } else {
+            do {
+                remote = try await api.capture(publicId)
+            } catch {
+                return // deleted meanwhile, or offline: the next catch-up tries again
+            }
+        }
+        guard let url = URL(string: remote.privateUrl) else { return }
+        let api = self.api
+        let bytes: Data
+        do {
+            bytes = try await downloads.run { try await api.download(url) }
+        } catch {
+            log.info("couldn't download a capture from elsewhere")
+            return
+        }
+        let prepared = await Task.detached(priority: .utility) { () -> (NormalizedImage, Data)? in
+            guard let image = try? ImageNormalizer.normalize(bytes) else { return nil }
+            return (image, ImageNormalizer.thumbnail(image.data) ?? Data())
+        }.value
+        guard let (image, thumb) = prepared else { return }
+        // These pixels are already here: this Mac's own capture, still uploading.
+        if inFlight.contains(image.pixelHash) { return }
+        if await store.record(withPixelHash: image.pixelHash) != nil { return }
+        if await hasRecord(for: publicId) { return }
+
+        let id = UUID()
+        let context = remote.context
+        let kind = remote.kind ?? .screenshot
+        let meta = CaptureMeta(kind: kind, createdAt: remote.createdAt, app: context?.app, window: context?.window,
+                               url: context?.url, ocr: context?.ocr ?? "", tags: context?.tags ?? [], filename: nil)
+        let record = CaptureRecord(id: id, createdAt: Date(timeIntervalSince1970: TimeInterval(remote.createdAt)),
+                                   kind: kind, source: .remote, meta: meta, pixelHash: image.pixelHash,
+                                   imageFile: "\(id.uuidString).\(image.ext)", thumbFile: "\(id.uuidString).jpg",
+                                   mime: image.mime, status: .uploaded, remote: remote, remoteFetchedAt: clock())
+        do {
+            try await store.add(record, image: image.data, thumb: thumb)
+        } catch {
+            log.error("couldn't save a capture from elsewhere: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        await reload()
+    }
+
+    private func refreshRemote(_ publicId: String) async {
+        let ids = await store.records().filter { $0.remote?.publicId == publicId }.map(\.id)
+        guard !ids.isEmpty, let remote = try? await api.capture(publicId) else { return }
+        let now = clock()
+        for id in ids { _ = await save(remote, for: id, at: now) }
+    }
+
+    private func removeRemote(_ publicId: String) async {
+        for record in await store.records() where record.remote?.publicId == publicId {
+            try? await store.remove(record.id)
+        }
+        await reload()
+    }
+
+    /// This Mac's upload finished: a copy that arrived from elsewhere for the same capture goes.
+    private func dropRemoteCopies(of publicId: String, keeping id: UUID) async {
+        for record in await store.records() where record.id != id && record.source == .remote && record.remote?.publicId == publicId {
+            try? await store.remove(record.id)
+        }
     }
 
     // MARK: - Search

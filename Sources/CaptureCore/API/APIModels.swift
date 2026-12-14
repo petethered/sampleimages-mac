@@ -50,10 +50,29 @@ public struct RemoteCapture: Codable, Sendable, Equatable {
     public var privateUrl: String
     public var shared: Bool
     public var createdAt: Int
+    /// Decoded when present (every API answer has them); optional so records saved before them still load.
+    public var kind: CaptureKind?
+    public var context: RemoteContext?
 
-    public init(publicId: String, url: String, shareUrl: String, privateUrl: String, shared: Bool, createdAt: Int) {
+    public init(publicId: String, url: String, shareUrl: String, privateUrl: String, shared: Bool, createdAt: Int,
+                kind: CaptureKind? = nil, context: RemoteContext? = nil) {
         self.publicId = publicId; self.url = url; self.shareUrl = shareUrl
         self.privateUrl = privateUrl; self.shared = shared; self.createdAt = createdAt
+        self.kind = kind; self.context = context
+    }
+}
+
+/// The parts of a capture's `context` a capture from elsewhere needs: enough for the menu,
+/// search and the AI paste block.
+public struct RemoteContext: Codable, Sendable, Equatable {
+    public var app: String?
+    public var window: String?
+    public var url: String?
+    public var ocr: String
+    public var tags: [String]
+
+    public init(app: String?, window: String?, url: String?, ocr: String, tags: [String]) {
+        self.app = app; self.window = window; self.url = url; self.ocr = ocr; self.tags = tags
     }
 }
 

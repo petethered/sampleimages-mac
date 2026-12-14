@@ -150,8 +150,12 @@ final class FakeAPI: CaptureAPI, @unchecked Sendable {
         }
     }
 
+    /// Per-id answers for capture(_:); ids not here fall back to `captureResult`.
+    let byId = Locked<[String: Result<RemoteCapture, APIError>]>([:])
+
     func capture(_ publicId: String) async throws -> RemoteCapture {
         fetched.mutate { $0.append(publicId) }
+        if let scripted = byId.get()[publicId] { return try scripted.get() }
         return try captureResult.get().get()
     }
 
@@ -170,8 +174,17 @@ final class FakeAPI: CaptureAPI, @unchecked Sendable {
     let downloaded = Locked<[URL]>([])
     func realtimeToken() async throws -> RealtimeToken { throw APIError.unauthorized }
     func recentCaptures(limit: Int) async throws -> [RemoteCapture] { Array(recent.get().prefix(limit)) }
+    /// Download concurrency, to check the engine's limit.
+    let downloadDelay = Locked<Duration?>(nil)
+    let activeDownloads = Locked(0)
+    let peakDownloads = Locked(0)
+
     func download(_ url: URL) async throws -> Data {
         downloaded.mutate { $0.append(url) }
+        let active = activeDownloads.mutate { $0 += 1; return $0 }
+        peakDownloads.mutate { $0 = max($0, active) }
+        defer { activeDownloads.mutate { $0 -= 1 } }
+        if let delay = downloadDelay.get() { try? await Task.sleep(for: delay) }
         guard let data = downloads.get()[url.absoluteString] else { throw APIError.rejected(status: 404, message: "gone") }
         return data
     }

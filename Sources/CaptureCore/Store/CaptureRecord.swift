@@ -3,6 +3,8 @@ import Foundation
 /// Where a capture came from on the Mac.
 public enum CaptureSource: String, Codable, Sendable {
     case clipboard, folder, hotkey
+    /// Made on another Mac or uploaded on the web, and downloaded here over the realtime channel.
+    case remote
 }
 
 public enum UploadStatus: Codable, Sendable, Equatable {

@@ -54,6 +54,15 @@ public actor LocalStore {
         return all[i]
     }
 
+    /// Forgets a capture and deletes its two files from the store (never anything outside it).
+    public func remove(_ id: UUID) throws {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        let record = all.remove(at: i)
+        try? FileManager.default.removeItem(at: imageURL(for: record))
+        try? FileManager.default.removeItem(at: thumbURL(for: record))
+        try save()
+    }
+
     nonisolated public func imageURL(for record: CaptureRecord) -> URL { root.appending(path: "images/\(record.imageFile)") }
     nonisolated public func thumbURL(for record: CaptureRecord) -> URL { root.appending(path: "thumbs/\(record.thumbFile)") }
 

@@ -28,7 +28,7 @@ final class EngineHarness {
             settings: settings, store: store, queue: queue, api: api, analyzer: FakeAnalyzer(),
             context: ContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
             writer: ClipboardWriter(pasteboard: pasteboard) { _ in },
-            clock: { now.get() })
+            clock: { now.get() }, settle: { _ in })
     }
 
     deinit {
