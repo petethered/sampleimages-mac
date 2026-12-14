@@ -21,6 +21,15 @@ struct FolderWatcherTests {
         return (w, seen)
     }
 
+    @Test func startReportsAMissingFolder() {
+        let w = FolderWatcher(directory: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)"), since: Date()) { _ in }
+        #expect(w.start() == false)
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let ok = FolderWatcher(directory: dir, since: Date()) { _ in }
+        #expect(ok.start() == true)
+        ok.stop()
+    }
+
     @Test func emitsScreenshotByName() async throws {
         let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let (w, seen) = watch(dir); defer { w.stop() }

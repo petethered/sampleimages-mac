@@ -57,7 +57,7 @@ final class AppModel {
         self.writer = writer
         interactive = InteractiveCapture(cacheDir: Self.cacheDir)
         engine = CaptureEngine(settings: settings, store: store, queue: queue, api: api, analyzer: VisionAnalyzer(),
-                               context: SourceContextProvider(), writer: writer)
+                               context: ContextProvider(), writer: writer)
 
         pasteboardWatcher = PasteboardWatcher(settings: settings) { [weak self] data in
             self?.ingest(data, source: .clipboard, filename: nil)

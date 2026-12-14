@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 
 /// Where a capture came from: the frontmost app, its window title and, for browsers, the page.
-public struct SourceInfo: Sendable, Equatable {
+public struct CaptureContext: Sendable, Equatable {
     public var app: String?
     public var bundleID: String?
     public var window: String?
@@ -80,7 +80,7 @@ final class OneShot: @unchecked Sendable {
 
 /// Records the frontmost app, its window title and, in Safari and Chrome-family browsers,
 /// the page address.
-public struct SourceContextProvider: Sendable {
+public struct ContextProvider: Sendable {
     public static let chromeFamily: Set<String> = [
         "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi",
     ]
@@ -90,20 +90,20 @@ public struct SourceContextProvider: Sendable {
     private let timeout: Duration
 
     public init(scripts: ScriptRunning = OsascriptRunner(),
-                windowTitle: @escaping @Sendable (pid_t) -> String? = SourceContextProvider.cgWindowTitle,
+                windowTitle: @escaping @Sendable (pid_t) -> String? = ContextProvider.cgWindowTitle,
                 timeout: Duration = .seconds(2)) {
         self.scripts = scripts
         self.windowTitle = windowTitle
         self.timeout = timeout
     }
 
-    public func capture(app: FrontApp?) async -> SourceInfo {
-        guard let app else { return SourceInfo(app: nil, bundleID: nil, window: nil, url: nil) }
+    public func context(for app: FrontApp?) async -> CaptureContext {
+        guard let app else { return CaptureContext(app: nil, bundleID: nil, window: nil, url: nil) }
         var url: String?
         if let id = app.bundleID, let script = Self.browserScript(bundleID: id) {
             url = await withTimeout { await scripts.run(script, timeout: timeout) }.flatMap(Self.webURL)
         }
-        return SourceInfo(app: app.name, bundleID: app.bundleID, window: windowTitle(app.pid), url: url)
+        return CaptureContext(app: app.name, bundleID: app.bundleID, window: windowTitle(app.pid), url: url)
     }
 
     public static func browserScript(bundleID: String) -> String? {
@@ -136,17 +136,22 @@ public struct SourceContextProvider: Sendable {
         return trimmed
     }
 
-    /// Returns `body`'s result, or nil if it takes longer than the timeout.
+    /// Returns `body`'s result, or nil once the timeout passes, without waiting for `body` to
+    /// finish (a task group would wait for a child that ignores cancellation).
     private func withTimeout(_ body: @escaping @Sendable () async -> String?) async -> String? {
-        await withTaskGroup(of: String??.self) { group in
-            group.addTask { .some(await body()) }
-            group.addTask { [timeout] in
-                try? await Task.sleep(for: timeout)
-                return .none
+        let once = OneShot()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            let work = Task {
+                let result = await body()
+                if once.fire() { continuation.resume(returning: result) }
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? nil
+            Task { [timeout] in
+                try? await Task.sleep(for: timeout)
+                if once.fire() {
+                    work.cancel()
+                    continuation.resume(returning: nil)
+                }
+            }
         }
     }
 }

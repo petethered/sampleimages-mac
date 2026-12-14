@@ -26,7 +26,7 @@ final class EngineHarness {
         queue = UploadQueue(store: store, api: api, clock: { now.get() }, sleep: { _ in })
         engine = CaptureEngine(
             settings: settings, store: store, queue: queue, api: api, analyzer: FakeAnalyzer(),
-            context: SourceContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
+            context: ContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
             writer: ClipboardWriter(pasteboard: pasteboard) { _ in },
             clock: { now.get() })
     }
@@ -195,8 +195,9 @@ struct CaptureEngineTests {
         #expect(h.api.shared.get().map(\.1) == [true])
         #expect(h.clipboardString == RemoteCapture.sample().shareUrl)
         #expect(await h.store.record(id: r.id)?.remote?.shared == true)
+        // Always asks the server: the capture may have been unshared on the web since.
         await h.engine.copyShareURL(r.id)
-        #expect(h.api.shared.get().count == 1)
+        #expect(h.api.shared.get().count == 2)
     }
 
     @Test func copyAIPasteUsesFormatter() async throws {
@@ -259,5 +260,73 @@ struct CaptureEngineTests {
         await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
         #expect(h.engine.records.count == 1)
         #expect(h.clipboardString == RemoteCapture.sample().url)
+    }
+
+    @Test func copyURLDeletedOnWebRefuses() async throws {
+        let h = EngineHarness(api: FakeAPI(capture: .failure(.rejected(status: 404, message: "No such capture."))))
+        let link = privateLink(expiry: h.now.get().addingTimeInterval(20 * 86_400))
+        let remote = RemoteCapture(publicId: "7fKq2ZxN9mWb4RtY", url: link, shareUrl: "s", privateUrl: link, shared: false, createdAt: 1)
+        let r = try await h.uploadedRecord(age: 2 * 86_400, remote: remote)
+        await h.engine.copyURL(r.id)
+        #expect(h.clipboardString == nil)
+        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.deletedOnWeb)
+    }
+
+    @Test func copyURLSignedOutRefuses() async throws {
+        let h = EngineHarness(api: FakeAPI(capture: .failure(.unauthorized)))
+        let link = privateLink(expiry: h.now.get().addingTimeInterval(20 * 86_400))
+        let remote = RemoteCapture(publicId: "7fKq2ZxN9mWb4RtY", url: link, shareUrl: "s", privateUrl: link, shared: false, createdAt: 1)
+        let r = try await h.uploadedRecord(age: 2 * 86_400, remote: remote)
+        await h.engine.copyURL(r.id)
+        #expect(h.clipboardString == nil)
+        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.signInToCopy)
+    }
+
+    @Test func shareFailureSaysSo() async throws {
+        let h = EngineHarness(api: FakeAPI(capture: .failure(.network("notConnectedToInternet"))))
+        let r = try await h.uploadedRecord(age: 60, remote: .sample())
+        await h.engine.copyShareURL(r.id)
+        #expect(h.clipboardString == nil)
+        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.shareFailed)
+    }
+
+    @Test func concurrentDuplicateIngestsMakeOneRecord() async {
+        let h = EngineHarness()
+        async let a: Void = h.engine.ingest(h.png, source: .clipboard, frontmost: nil, filename: nil)
+        async let b: Void = h.engine.ingest(h.png, source: .clipboard, frontmost: nil, filename: nil)
+        _ = await (a, b)
+        #expect(h.engine.records.count == 1)
+    }
+
+    @Test func hotkeyWhileSignedOutSaysSo() async {
+        let h = EngineHarness()
+        h.engine.signedIn = false
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
+        #expect(h.engine.records.count == 1)
+        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.signInForLink)
+    }
+
+    @Test func hotkeyHeldForVerificationSaysSo() async {
+        let h = EngineHarness(api: FakeAPI(uploads: [.fail(.emailNotVerified)]))
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
+        await h.upload()
+        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.verifyForLink)
+    }
+
+    @Test func hotkeyStillUploadingAtDeadlineSaysSo() async {
+        let h = EngineHarness()
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
+        h.advance(61)
+        await h.engine.hotkeyDeadlinePassed(h.engine.records[0].id)
+        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.stillUploadingLink)
+    }
+
+    @Test func hotkeyDeadlineQuietOnceUploaded() async {
+        let h = EngineHarness()
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
+        await h.upload()
+        h.advance(61)
+        await h.engine.hotkeyDeadlinePassed(h.engine.records[0].id)
+        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.linkCopied)
     }
 }

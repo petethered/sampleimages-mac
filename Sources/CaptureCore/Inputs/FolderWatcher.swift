@@ -29,21 +29,25 @@ public final class FolderWatcher: @unchecked Sendable {
         self.onFile = onFile
     }
 
-    public func start() {
-        queue.async { [self] in
-            guard source == nil else { return }
+    /// Starts watching. False when the folder can't be opened (missing, unmounted, no access),
+    /// so the caller can try again later instead of believing it's watching.
+    @discardableResult
+    public func start() -> Bool {
+        queue.sync { [self] in
+            if source != nil { return true }
             // O_EVTONLY: a notification-only handle, which doesn't count as opening the folder.
             let fd = open(directory.path, O_EVTONLY)
             guard fd >= 0 else {
                 log.error("can't watch the screenshot folder (errno \(errno, privacy: .public))")
-                return
+                return false
             }
             let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .attrib], queue: queue)
             src.setEventHandler { [weak self] in self?.scan() }
             src.setCancelHandler { close(fd) }
             source = src
             src.resume()
-            scan()
+            queue.async { [weak self] in self?.scan() }
+            return true
         }
     }
 

@@ -13,37 +13,47 @@ public final class CaptureEngine {
 
     public enum HUDMessage {
         public static let linkCopied = "✓ Link copied"
-        public static let shareCopied = "✓ Share link copied"
+        public static let shareCopied = "✓ Share URL copied"
         public static let aiCopied = "✓ Copied for AI paste"
         public static let imageCopied = "✓ Image copied"
         public static let linkReady = "Link ready in Capture"
         public static let uploadFailed = "⚠ Upload failed: retry"
         public static let stillUploading = "Still uploading…"
         public static let refreshFailed = "Couldn't refresh the link: check your connection"
+        public static let shareFailed = "Couldn't share it: check your connection"
+        public static let deletedOnWeb = "This capture was deleted on the web."
+        public static let signInToCopy = "Sign in again to copy links."
+        public static let signInForLink = "Sign in to upload: the link will be in Capture"
+        public static let verifyForLink = "Verify your email to upload: the link will be in Capture"
+        public static let stillUploadingLink = "Still uploading: the link will be in Capture"
     }
 
     /// Newest first.
     public private(set) var records: [CaptureRecord] = []
-    /// The latest message for the floating HUDMessage.
+    /// The latest message for the floating HUD.
     public private(set) var hudMessage: String?
     /// Bumps on every HUD message, so the same text twice still shows.
     public private(set) var hudMessageID = 0
+    /// Set by the app from the account state; Control-Shift-4 says so when it can't upload.
+    public var signedIn = true
+    /// Pixel hashes being ingested right now, so two quick copies of one image make one capture.
+    @ObservationIgnored private var inFlight: Set<String> = []
 
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private let queue: UploadQueue
     @ObservationIgnored private let api: CaptureAPI
     @ObservationIgnored private let analyzer: ImageAnalyzing
-    @ObservationIgnored private let context: SourceContextProvider
+    @ObservationIgnored private let contextProvider: ContextProvider
     @ObservationIgnored private let writer: ClipboardWriter
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "engine")
 
     public init(settings: AppSettings, store: LocalStore, queue: UploadQueue, api: CaptureAPI, analyzer: ImageAnalyzing,
-                context: SourceContextProvider, writer: ClipboardWriter,
+                context: ContextProvider, writer: ClipboardWriter,
                 clock: @escaping () -> Date = { Date() }) {
         self.settings = settings; self.store = store; self.queue = queue; self.api = api; self.analyzer = analyzer
-        self.context = context; self.writer = writer; self.clock = clock
+        self.contextProvider = context; self.writer = writer; self.clock = clock
     }
 
     public func reload() async {
@@ -66,19 +76,21 @@ public final class CaptureEngine {
             if source == .hotkey { await copyExistingForHotkey(existing) }
             return
         }
+        guard inFlight.insert(normalized.pixelHash).inserted else { return }
+        defer { inFlight.remove(normalized.pixelHash) }
 
-        async let info = context.capture(app: frontmost)
+        async let pendingContext = contextProvider.context(for: frontmost)
         let (thumb, analysis) = await Task.detached(priority: .userInitiated) { [analyzer] in
             let thumb = ImageNormalizer.thumbnail(normalized.data) ?? Data()
             let analysis = await ImageNormalizer.cgImage(normalized.data).asyncMap { await analyzer.analyze($0) } ?? .empty
             return (thumb, analysis)
         }.value
-        let source_ = await info
+        let context = await pendingContext
 
         let kind: CaptureKind = (source != .clipboard || normalized.isScreenshot) ? .screenshot : .clipboard
         let id = UUID()
-        let meta = CaptureMeta(kind: kind, createdAt: Int(now.timeIntervalSince1970), app: source_.app,
-                               window: source_.window, url: source_.url, ocr: analysis.ocr, tags: analysis.tags,
+        let meta = CaptureMeta(kind: kind, createdAt: Int(now.timeIntervalSince1970), app: context.app,
+                               window: context.window, url: context.url, ocr: analysis.ocr, tags: analysis.tags,
                                filename: filename).truncated()
         let record = CaptureRecord(id: id, createdAt: now, kind: kind, source: source, meta: meta,
                                    pixelHash: normalized.pixelHash, imageFile: "\(id.uuidString).\(normalized.ext)",
@@ -92,12 +104,36 @@ public final class CaptureEngine {
         }
         await reload()
         await queue.kick()
+        if source == .hotkey { await startHotkeyFeedback(id) }
+    }
+
+    /// Tells the user straight away when a Control-Shift-4 link can't arrive in time,
+    /// and checks back when the 60 s copy window closes.
+    private func startHotkeyFeedback(_ id: UUID) async {
+        let queueSignedOut = await queue.signedOut
+        if !signedIn || queueSignedOut {
+            announce(HUDMessage.signInForLink)
+            return
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.hotkeyCopyWindow))
+            await self?.hotkeyDeadlinePassed(id)
+        }
+    }
+
+    /// The copy window closed: if the upload hasn't finished, say where the link will be.
+    public func hotkeyDeadlinePassed(_ id: UUID) async {
+        guard let record = await store.record(id: id), record.copyURLWhenUploadedBy != nil else { return }
+        switch record.status {
+        case .queued, .uploading: announce(HUDMessage.stillUploadingLink)
+        case .uploaded, .failed, .held: break
+        }
     }
 
     /// Control-Shift-4 on something already captured: copy its link now, or when it uploads.
     private func copyExistingForHotkey(_ existing: CaptureRecord) async {
         if existing.status == .uploaded {
-            await copy(settings.controlShift4Copies, existing.id)
+            await copy(settings.controlShift4Copies, id: existing.id)
         } else {
             let deadline = clock().addingTimeInterval(Self.hotkeyCopyWindow)
             _ = try? await store.update(existing.id) { $0.copyURLWhenUploadedBy = deadline }
@@ -114,14 +150,16 @@ public final class CaptureEngine {
         case .uploaded:
             await clearCopyDeadline(record.id)
             if clock() <= deadline {
-                await copy(settings.controlShift4Copies, record.id)
+                await copy(settings.controlShift4Copies, id: record.id)
             } else {
                 announce(HUDMessage.linkReady)
             }
         case .failed:
             await clearCopyDeadline(record.id)
             announce(HUDMessage.uploadFailed)
-        case .queued, .uploading, .held:
+        case .held:
+            announce(HUDMessage.verifyForLink)
+        case .queued, .uploading:
             break
         }
     }
@@ -148,11 +186,11 @@ public final class CaptureEngine {
         announce(HUDMessage.imageCopied)
     }
 
-    public func copyURL(_ id: UUID) async { await copy(.defaultLink, id) }
-    public func copyShareURL(_ id: UUID) async { await copy(.shareLink, id) }
-    public func copyAIPaste(_ id: UUID) async { await copy(.aiPaste, id) }
+    public func copyURL(_ id: UUID) async { await copy(.defaultLink, id: id) }
+    public func copyShareURL(_ id: UUID) async { await copy(.shareLink, id: id) }
+    public func copyAIPaste(_ id: UUID) async { await copy(.aiPaste, id: id) }
 
-    private func copy(_ kind: CopyKind, _ id: UUID) async {
+    private func copy(_ kind: CopyKind, id: UUID) async {
         guard var record = await store.record(id: id) else { return }
         guard record.status == .uploaded, var remote = record.remote else {
             announce(HUDMessage.stillUploading)
@@ -160,14 +198,13 @@ public final class CaptureEngine {
         }
         let now = clock()
         if kind == .shareLink {
-            if !remote.shared {
-                do {
-                    remote = try await api.setShared(remote.publicId, true)
-                    record = await save(remote, for: id, at: now) ?? record
-                } catch {
-                    announce(HUDMessage.refreshFailed)
-                    return
-                }
+            // Always ask the server: it may have been unshared or deleted on the web since.
+            do {
+                remote = try await api.setShared(remote.publicId, true)
+                record = await save(remote, for: id, at: now) ?? record
+            } catch {
+                announce(Self.message(for: error, fallback: HUDMessage.shareFailed))
+                return
             }
             writer.copyString(remote.shareUrl)
             announce(HUDMessage.shareCopied)
@@ -178,8 +215,9 @@ public final class CaptureEngine {
                 remote = try await api.capture(remote.publicId)
                 record = await save(remote, for: id, at: now) ?? record
             } catch {
-                guard LinkPolicy.safeToCopy(remote.url, shared: remote.shared, now: now) else {
-                    announce(HUDMessage.refreshFailed)
+                // Only being offline (or a server hiccup) justifies falling back to the stored link.
+                guard Self.isTransient(error), LinkPolicy.safeToCopy(remote.url, shared: remote.shared, now: now) else {
+                    announce(Self.message(for: error, fallback: HUDMessage.refreshFailed))
                     return
                 }
             }
@@ -190,6 +228,21 @@ public final class CaptureEngine {
         } else {
             writer.copyString(remote.url)
             announce(HUDMessage.linkCopied)
+        }
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        switch error as? APIError {
+        case .network, .server, .rateLimited: true
+        default: false
+        }
+    }
+
+    private static func message(for error: Error, fallback: String) -> String {
+        switch error as? APIError {
+        case .unauthorized: HUDMessage.signInToCopy
+        case .rejected(404, _): HUDMessage.deletedOnWeb
+        default: fallback
         }
     }
 
