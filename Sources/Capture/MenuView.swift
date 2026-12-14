@@ -7,6 +7,9 @@ struct MenuView: View {
     @State private var query = ""
     @Environment(\.openWindow) private var openWindow
 
+    static let rowHeight: CGFloat = 97
+    static let listMaxHeight: CGFloat = 440
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -36,7 +39,9 @@ struct MenuView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 440)
+                // A ScrollView has no natural height in a menu-bar window and collapses to zero
+                // without one, so size it to its rows (up to the cap).
+                .frame(height: min(CGFloat(results.count) * Self.rowHeight, Self.listMaxHeight))
             }
             Divider()
             footer
