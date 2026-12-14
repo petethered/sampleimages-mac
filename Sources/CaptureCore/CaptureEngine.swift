@@ -26,7 +26,19 @@ public final class CaptureEngine {
         public static let signInForLink = "Sign in to upload: the link will be in Capture"
         public static let verifyForLink = "Verify your email to upload: the link will be in Capture"
         public static let stillUploadingLink = "Still uploading: the link will be in Capture"
+        public static let dropUploading = "Uploading… the link will be copied when it's done"
+        public static let onlyImages = "Only images can be uploaded"
+        public static let linksReady = "Links ready in Capture"
+        public static let downloadFailed = "Couldn't download that image"
+        public static func linksCopied(_ n: Int) -> String { n == 1 ? linkCopied : "✓ \(n) links copied" }
     }
+
+    /// Images dropped together: their links are copied together once all have uploaded.
+    struct DropBatch {
+        var ids: [UUID]
+        let deadline: Date
+    }
+    @ObservationIgnored private var dropBatches: [UUID: DropBatch] = [:]
 
     /// Newest first.
     public private(set) var records: [CaptureRecord] = []
@@ -78,20 +90,24 @@ public final class CaptureEngine {
     // MARK: - Capturing
 
     /// Stores, analyses and queues a new capture. The same pixels twice make one capture.
-    public func ingest(_ data: Data, source: CaptureSource, frontmost: FrontApp?, filename: String?) async {
+    /// Returns the record's id (new, or the existing one with the same pixels), or nil when
+    /// the bytes aren't a usable image or the same image is being ingested right now.
+    @discardableResult
+    public func ingest(_ data: Data, source: CaptureSource, frontmost: FrontApp?, filename: String?,
+                       sourceURL: String? = nil) async -> UUID? {
         let now = clock()
         let normalized: NormalizedImage
         do {
             normalized = try await Task.detached(priority: .userInitiated) { try ImageNormalizer.normalize(data) }.value
         } catch {
             log.info("ignored a capture that isn't a usable image")
-            return
+            return nil
         }
         if let existing = await store.record(withPixelHash: normalized.pixelHash) {
             if source == .hotkey { await copyExistingForHotkey(existing) }
-            return
+            return existing.id
         }
-        guard inFlight.insert(normalized.pixelHash).inserted else { return }
+        guard inFlight.insert(normalized.pixelHash).inserted else { return nil }
         defer { inFlight.remove(normalized.pixelHash) }
 
         async let pendingContext = contextProvider.context(for: frontmost)
@@ -102,10 +118,12 @@ public final class CaptureEngine {
         }.value
         let context = await pendingContext
 
-        let kind: CaptureKind = (source != .clipboard || normalized.isScreenshot) ? .screenshot : .clipboard
+        // Folder and Control-Shift-4 captures are screenshots by where they come from; the
+        // clipboard and drops only when macOS marked the image as one.
+        let kind: CaptureKind = (source == .folder || source == .hotkey || normalized.isScreenshot) ? .screenshot : .clipboard
         let id = UUID()
         let meta = CaptureMeta(kind: kind, createdAt: Int(now.timeIntervalSince1970), app: context.app,
-                               window: context.window, url: context.url, ocr: analysis.ocr, tags: analysis.tags,
+                               window: context.window, url: sourceURL ?? context.url, ocr: analysis.ocr, tags: analysis.tags,
                                filename: filename).truncated()
         let record = CaptureRecord(id: id, createdAt: now, kind: kind, source: source, meta: meta,
                                    pixelHash: normalized.pixelHash, imageFile: "\(id.uuidString).\(normalized.ext)",
@@ -115,11 +133,119 @@ public final class CaptureEngine {
             try await store.add(record, image: normalized.data, thumb: thumb)
         } catch {
             log.error("couldn't save a capture: \(error.localizedDescription, privacy: .public)")
-            return
+            return nil
         }
         await reload()
         await queue.kick()
         if source == .hotkey { await startHotkeyFeedback(id) }
+        return id
+    }
+
+    // MARK: - Dropped images
+
+    /// Images dropped on the menu-bar icon or the menu. Each becomes a capture; once all have
+    /// uploaded, their links are copied together, one per line in drop order, if that
+    /// happens within the same 60 s as Control-Shift-4. Images already captured count as
+    /// uploaded straight away.
+    public func ingestDropped(_ images: [DroppedImage], skipped: Int, failedDownloads: Int, frontmost: FrontApp?) async {
+        var ids: [UUID] = []
+        for image in images {
+            if let id = await ingest(image.data, source: .dropped, frontmost: frontmost, filename: image.filename,
+                                     sourceURL: image.sourceURL), !ids.contains(id) {
+                ids.append(id)
+            }
+        }
+        guard !ids.isEmpty else {
+            if failedDownloads > 0 { announce(HUDMessage.downloadFailed) } else { announce(HUDMessage.onlyImages) }
+            return
+        }
+        let queueSignedOut = await queue.signedOut
+        if !signedIn || queueSignedOut {
+            announce(HUDMessage.signInForLink)
+            return
+        }
+        let batchID = UUID()
+        dropBatches[batchID] = DropBatch(ids: ids, deadline: clock().addingTimeInterval(Self.hotkeyCopyWindow))
+        await settleDropBatches()
+        guard dropBatches[batchID] != nil else { return }
+        announce(HUDMessage.dropUploading)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.hotkeyCopyWindow))
+            await self?.dropDeadlinesPassed()
+        }
+    }
+
+    /// Batches whose 60 s are up stop waiting: their links stay in the menu.
+    public func dropDeadlinesPassed() async {
+        let now = clock()
+        let expired = dropBatches.filter { $0.value.deadline < now }
+        guard !expired.isEmpty else { return }
+        for id in expired.keys { dropBatches[id] = nil }
+        announce(HUDMessage.linksReady)
+    }
+
+    /// Copies the links of every batch whose images have all uploaded; drops failed images
+    /// from their batch, and whole batches that wait on email verification.
+    private func settleDropBatches() async {
+        for (batchID, batch) in dropBatches {
+            var remaining: [CaptureRecord] = []
+            var failed = false
+            var held = false
+            for id in batch.ids {
+                guard let record = await store.record(id: id) else { continue }
+                switch record.status {
+                case .failed: failed = true
+                case .held: held = true
+                default: remaining.append(record)
+                }
+            }
+            if held {
+                dropBatches[batchID] = nil
+                announce(HUDMessage.verifyForLink)
+                continue
+            }
+            dropBatches[batchID]?.ids = remaining.map(\.id)
+            if remaining.isEmpty {
+                dropBatches[batchID] = nil
+                if failed { announce(HUDMessage.uploadFailed) }
+                continue
+            }
+            guard remaining.allSatisfy({ $0.status == .uploaded }) else {
+                if failed { announce(HUDMessage.uploadFailed) }
+                continue
+            }
+            dropBatches[batchID] = nil
+            guard clock() <= batch.deadline else {
+                announce(HUDMessage.linksReady)
+                continue
+            }
+            var links: [String] = []
+            for record in remaining {
+                if let link = await currentLink(record.id) { links.append(link) }
+            }
+            guard !links.isEmpty else {
+                announce(HUDMessage.refreshFailed)
+                continue
+            }
+            writer.copyString(links.joined(separator: "\n"))
+            announce(HUDMessage.linksCopied(links.count))
+        }
+    }
+
+    /// The record's link, refreshed first when it's close to expiring (an image captured
+    /// long ago and dropped again). Nil when it can't be refreshed and isn't safe to copy.
+    private func currentLink(_ id: UUID) async -> String? {
+        guard let record = await store.record(id: id), var remote = record.remote else { return nil }
+        let now = clock()
+        if LinkPolicy.needsRefresh(fetchedAt: record.remoteFetchedAt, now: now) {
+            do {
+                remote = try await api.capture(remote.publicId)
+                _ = await save(remote, for: id, at: now)
+            } catch {
+                guard Self.isTransient(error), LinkPolicy.safeToCopy(remote.url, shared: remote.shared, now: now) else { return nil }
+            }
+        }
+        return remote.url
     }
 
     /// Tells the user straight away when a Control-Shift-4 link can't arrive in time,
@@ -163,6 +289,7 @@ public final class CaptureEngine {
             await dropRemoteCopies(of: publicId, keeping: record.id)
         }
         await reload()
+        if dropBatches.values.contains(where: { $0.ids.contains(record.id) }) { await settleDropBatches() }
         guard let deadline = record.copyURLWhenUploadedBy else { return }
         switch record.status {
         case .uploaded:

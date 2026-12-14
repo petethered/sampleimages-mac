@@ -5,6 +5,8 @@ public enum CaptureSource: String, Codable, Sendable {
     case clipboard, folder, hotkey
     /// Made on another device (another Mac, or the web), and downloaded here over the realtime channel.
     case remote
+    /// Dropped on the menu-bar icon or the open menu.
+    case dropped
 }
 
 public enum UploadStatus: Codable, Sendable, Equatable {

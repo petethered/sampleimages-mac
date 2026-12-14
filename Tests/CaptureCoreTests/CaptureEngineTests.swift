@@ -292,8 +292,8 @@ struct CaptureEngineTests {
 
     @Test func concurrentDuplicateIngestsMakeOneRecord() async {
         let h = EngineHarness()
-        async let a: Void = h.engine.ingest(h.png, source: .clipboard, frontmost: nil, filename: nil)
-        async let b: Void = h.engine.ingest(h.png, source: .clipboard, frontmost: nil, filename: nil)
+        async let a: UUID? = h.engine.ingest(h.png, source: .clipboard, frontmost: nil, filename: nil)
+        async let b: UUID? = h.engine.ingest(h.png, source: .clipboard, frontmost: nil, filename: nil)
         _ = await (a, b)
         #expect(h.engine.records.count == 1)
     }
