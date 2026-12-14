@@ -1,0 +1,52 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// A system-wide shortcut through Carbon's `RegisterEventHotKey`. Unlike a global event
+/// monitor, it needs no Accessibility permission.
+@MainActor
+public final class GlobalHotkey {
+    private let onPress: () -> Void
+    private var hotKey: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private static let signature: OSType = 0x4350_5452 // "CPTR"
+
+    public init(onPress: @escaping () -> Void) {
+        self.onPress = onPress
+    }
+
+    /// Registers `combo`, replacing any earlier one. False if the system refuses it
+    /// (usually because another app holds that shortcut).
+    @discardableResult
+    public func register(_ combo: KeyCombo) -> Bool {
+        unregister()
+        installHandlerIfNeeded()
+        var ref: EventHotKeyRef?
+        let id = EventHotKeyID(signature: Self.signature, id: 1)
+        let status = RegisterEventHotKey(combo.keyCode, combo.modifiers, id, GetApplicationEventTarget(), 0, &ref)
+        guard status == noErr, let ref else { return false }
+        hotKey = ref
+        return true
+    }
+
+    public func unregister() {
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        hotKey = nil
+    }
+
+    private func installHandlerIfNeeded() {
+        guard handler == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard id.signature == GlobalHotkey.signature else { return OSStatus(eventNotHandledErr) }
+            let hotkey = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
+            // Carbon delivers application events on the main thread.
+            MainActor.assumeIsolated { hotkey.onPress() }
+            return noErr
+        }, 1, &spec, me, &handler)
+    }
+}

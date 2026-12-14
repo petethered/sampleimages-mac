@@ -31,6 +31,7 @@ public final class AppSettings {
         static let controlShift4Copies = "controlShift4Copies"
         static let folderWatch = "folderWatch"
         static let excludedBundleIDs = "excludedBundleIDs"
+        static let hotkey = "hotkey"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -49,6 +50,13 @@ public final class AppSettings {
     public var excludedBundleIDs: [String] {
         didSet { defaults.set(excludedBundleIDs, forKey: Key.excludedBundleIDs) }
     }
+    /// The Control-Shift-4 shortcut; nil when the user turned it off.
+    public var hotkey: KeyCombo? {
+        didSet {
+            // An empty value means "turned off", so it doesn't fall back to the default.
+            defaults.set(hotkey.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: Key.hotkey)
+        }
+    }
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -57,5 +65,10 @@ public final class AppSettings {
         controlShift4Copies = defaults.string(forKey: Key.controlShift4Copies).flatMap(CopyKind.init(rawValue:)) ?? .defaultLink
         folderWatch = defaults.string(forKey: Key.folderWatch).flatMap(FolderWatchMode.init(rawValue:)) ?? .auto
         excludedBundleIDs = defaults.stringArray(forKey: Key.excludedBundleIDs) ?? Self.defaultExcludedBundleIDs
+        if let data = defaults.data(forKey: Key.hotkey) {
+            hotkey = try? JSONDecoder().decode(KeyCombo.self, from: data)
+        } else {
+            hotkey = .controlShift4
+        }
     }
 }
