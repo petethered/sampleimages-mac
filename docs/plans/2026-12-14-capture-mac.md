@@ -420,7 +420,7 @@ Repo root: `.gitignore` gains `mac/.build/` and `mac/build/`, and the root `CLAU
 **Files:**
 - Modify: `mac/CLAUDE.md`, `CLAUDE.md`, `docs/progress/index.html`
 
-- [ ] **Step 1: Live run** with Pete's account (`credentials/capture-account.txt`), installed from `/Applications`. Record each result:
+- [ ] **Step 1: Live run** with the test account test@example.com (`credentials/capture-test-account.txt`), never Pete's own accounts, installed from `/Applications`. Record each result:
   1. Sign in → the token is in the Keychain (`security find-generic-password -s com.meezer.capturesampleimages` finds it) and `GET /api/me` → 200.
   2. **Cmd-Shift-4** (copies to the clipboard on this Mac) → a row appears, ⟳ → ✓, kind `screenshot`, OCR present. Paste in Terminal still pastes the image (the native behaviour is untouched).
   3. Copy URL → `curl -sI <url>` from the server over SSH → 200 `image/png`. Copy share URL → `curl -sI` without the token → 200. Copy for AI paste → the block matches the format.
@@ -430,7 +430,7 @@ Repo root: `.gitignore` gains `mac/.build/` and `mac/build/`, and the root `CLAU
   7. Copy a password from 1Password (or another concealed item) → no row.
   8. Wi-Fi off, Cmd-Shift-4 → ⟳ stays queued. Quit and relaunch, Wi-Fi on → it uploads.
   9. Copy an image in Safari → kind `clipboard` with the page URL in context (after granting Automation).
-  10. Delete the test captures through `DELETE /api/capture/{id}` (or the admin tool) so the account starts clean.
+  10. Delete the test captures through `DELETE /api/capture/{id}`, and revoke the test device in Settings → Sign out plus `DELETE /api/device/{id}`, so the test account starts clean.
 - [ ] **Step 2: Docs.** Finish `mac/CLAUDE.md`:
   - permissions: Screen Recording for Ctrl-Shift-4 and window titles; Automation per browser for URLs; neither is needed for the clipboard watcher;
   - "always build signed";
