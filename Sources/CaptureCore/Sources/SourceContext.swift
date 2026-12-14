@@ -1,0 +1,152 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+/// Where a capture came from: the frontmost app, its window title and, for browsers, the page.
+public struct SourceInfo: Sendable, Equatable {
+    public var app: String?
+    public var bundleID: String?
+    public var window: String?
+    public var url: String?
+
+    public init(app: String?, bundleID: String?, window: String?, url: String?) {
+        self.app = app; self.bundleID = bundleID; self.window = window; self.url = url
+    }
+}
+
+/// The frontmost app, as plain values that can cross into async work.
+public struct FrontApp: Sendable, Equatable {
+    public var name: String?
+    public var bundleID: String?
+    public var pid: pid_t
+
+    public init(name: String?, bundleID: String?, pid: pid_t) {
+        self.name = name; self.bundleID = bundleID; self.pid = pid
+    }
+
+    @MainActor
+    public init(_ app: NSRunningApplication) {
+        self.init(name: app.localizedName, bundleID: app.bundleIdentifier, pid: app.processIdentifier)
+    }
+}
+
+public protocol ScriptRunning: Sendable {
+    /// Runs AppleScript `source` and returns its trimmed output, or nil on error or timeout.
+    func run(_ source: String, timeout: Duration) async -> String?
+}
+
+/// Runs AppleScript through `/usr/bin/osascript` in a child process, so a browser that
+/// has stopped responding can't hang the app; the process is killed at the timeout.
+public struct OsascriptRunner: ScriptRunning {
+    public init() {}
+
+    public func run(_ source: String, timeout: Duration) async -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", source]
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        let finished = OneShot()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            process.terminationHandler = { p in
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                if finished.fire() { continuation.resume(returning: p.terminationStatus == 0 ? text : nil) }
+            }
+            do {
+                try process.run()
+            } catch {
+                if finished.fire() { continuation.resume(returning: nil) }
+                return
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                if finished.fire() {
+                    process.terminate()
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+}
+
+/// True the first time `fire()` is called, false after: makes sure a continuation resumes once.
+final class OneShot: @unchecked Sendable {
+    private var fired = false
+    private let lock = NSLock()
+    func fire() -> Bool { lock.withLock { if fired { return false }; fired = true; return true } }
+}
+
+/// Records the frontmost app, its window title and, in Safari and Chrome-family browsers,
+/// the page address.
+public struct SourceContextProvider: Sendable {
+    public static let chromeFamily: Set<String> = [
+        "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi",
+    ]
+
+    private let scripts: ScriptRunning
+    private let windowTitle: @Sendable (pid_t) -> String?
+    private let timeout: Duration
+
+    public init(scripts: ScriptRunning = OsascriptRunner(),
+                windowTitle: @escaping @Sendable (pid_t) -> String? = SourceContextProvider.cgWindowTitle,
+                timeout: Duration = .seconds(2)) {
+        self.scripts = scripts
+        self.windowTitle = windowTitle
+        self.timeout = timeout
+    }
+
+    public func capture(app: FrontApp?) async -> SourceInfo {
+        guard let app else { return SourceInfo(app: nil, bundleID: nil, window: nil, url: nil) }
+        var url: String?
+        if let id = app.bundleID, let script = Self.browserScript(bundleID: id) {
+            url = await withTimeout { await scripts.run(script, timeout: timeout) }.flatMap(Self.webURL)
+        }
+        return SourceInfo(app: app.name, bundleID: app.bundleID, window: windowTitle(app.pid), url: url)
+    }
+
+    public static func browserScript(bundleID: String) -> String? {
+        if bundleID == "com.apple.Safari" {
+            return #"tell application id "com.apple.Safari" to return URL of front document"#
+        }
+        if chromeFamily.contains(bundleID) {
+            return #"tell application id "\#(bundleID)" to return URL of active tab of front window"#
+        }
+        return nil
+    }
+
+    /// The title of the app's frontmost normal window. macOS only shares window titles with
+    /// apps that have Screen Recording permission; without it this is nil.
+    public static func cgWindowTitle(pid: pid_t) -> String? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        return windows.first { w in
+            (w[kCGWindowOwnerPID as String] as? pid_t) == pid
+                && (w[kCGWindowLayer as String] as? Int) == 0
+                && !((w[kCGWindowName as String] as? String) ?? "").isEmpty
+        }?[kCGWindowName as String] as? String
+    }
+
+    /// Keeps only http(s) addresses ("missing value" and other script output are dropped).
+    static func webURL(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", url.host != nil else { return nil }
+        return trimmed
+    }
+
+    /// Returns `body`'s result, or nil if it takes longer than the timeout.
+    private func withTimeout(_ body: @escaping @Sendable () async -> String?) async -> String? {
+        await withTaskGroup(of: String??.self) { group in
+            group.addTask { .some(await body()) }
+            group.addTask { [timeout] in
+                try? await Task.sleep(for: timeout)
+                return .none
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? nil
+        }
+    }
+}

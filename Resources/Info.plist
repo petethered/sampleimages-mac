@@ -26,6 +26,8 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Capture records the web address of the page you screenshot.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 MEEZER LLC</string>
 </dict>
