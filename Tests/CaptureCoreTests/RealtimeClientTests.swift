@@ -41,14 +41,16 @@ final class TokenAPI: CaptureAPI, @unchecked Sendable {
     let limit: Int
     let lifetime: TimeInterval
     let clock: Locked<Date>
-    init(limit: Int, lifetime: TimeInterval = 3600, clock: Locked<Date>) {
-        self.limit = limit; self.lifetime = lifetime; self.clock = clock
+    /// How far Ably's clock is from this Mac's (expires is by Ably's clock).
+    let skew: TimeInterval
+    init(limit: Int, lifetime: TimeInterval = 3600, skew: TimeInterval = 0, clock: Locked<Date>) {
+        self.limit = limit; self.lifetime = lifetime; self.skew = skew; self.clock = clock
     }
     func realtimeToken() async throws -> RealtimeToken {
         let n = issued.mutate { $0 += 1; return $0 }
         guard n <= limit else { throw APIError.unauthorized }
-        let expires = Int((clock.get().timeIntervalSince1970 + lifetime) * 1000)
-        return RealtimeToken(token: "tok\(n)", expires: expires, channel: "capture:abc", host: "main.realtime.ably.net")
+        let expires = Int((clock.get().timeIntervalSince1970 + lifetime + skew) * 1000)
+        return RealtimeToken(token: "tok\(n)", expires: expires, ttl: Int(lifetime * 1000), channel: "capture:abc", host: "main.realtime.ably.net")
     }
     func signIn(email: String, password: String, deviceName: String) async throws -> (token: String, emailVerified: Bool) { ("t", true) }
     func upload(file: Data, mime: String, filename: String, meta: CaptureMeta) async throws -> UploadResult { throw APIError.unauthorized }
@@ -64,10 +66,10 @@ struct RealtimeClientTests {
     let created = #"data: {"type":"capture.created","publicId":"7fKq2ZxN9mWb4RtY"}"#
 
     /// Runs a client over the script until the tokens run out; returns what it did.
-    private func run(_ connections: [[SSEStep]], tokens: Int, lifetime: TimeInterval = 3600)
+    private func run(_ connections: [[SSEStep]], tokens: Int, lifetime: TimeInterval = 3600, skew: TimeInterval = 0)
         async -> (events: [RealtimeEvent], sleeps: [Double], urls: [URL], connects: [Bool], tokensIssued: Int) {
         let transport = ScriptedTransport(connections, clock: clock)
-        let api = TokenAPI(limit: tokens, lifetime: lifetime, clock: clock)
+        let api = TokenAPI(limit: tokens, lifetime: lifetime, skew: skew, clock: clock)
         let sleeps = Locked<[Double]>([])
         let events = Locked<[RealtimeEvent]>([])
         let connects = Locked<[Bool]>([])
@@ -91,10 +93,24 @@ struct RealtimeClientTests {
     }
 
     @Test func tokenErrorFetchesNewTokenWithoutBackoff() async {
-        let r = await run([[.line("event: error"), .line(#"data: {"code":40142,"statusCode":401}"#), .line("")], []], tokens: 2)
+        let r = await run([[.line(":keepalive"), .advance(30), .line("event: error"), .line(#"data: {"code":40142,"statusCode":401}"#), .line("")], []], tokens: 2)
         // The only wait is after the script's last connection ends.
         #expect(r.sleeps == [1])
         #expect(r.urls.map(\.absoluteString).last?.contains("accessToken=tok2") == true)
+    }
+
+    @Test func tokenErrorRightAfterConnectingBacksOff() async {
+        let err = [SSEStep.line("event: error"), .line(#"data: {"code":40142}"#), .line("")]
+        let r = await run([err, err], tokens: 2)
+        #expect(r.sleeps == [1, 2])
+    }
+
+    @Test func refreshIsTimedFromTtlNotAblysClock() async {
+        // Ably's clock is an hour behind: by `expires` the token looks long dead.
+        let r = await run([[.line(":keepalive"), .advance(60), .line(":keepalive"), .advance(8 * 60), .line(":keepalive"), .line(":keepalive")], []],
+                          tokens: 2, lifetime: 600, skew: -3600)
+        #expect(r.urls.count == 2)
+        #expect(r.sleeps == [1])
     }
 
     @Test func networkErrorsBackOff1_2_4ThenCapAt60() async {

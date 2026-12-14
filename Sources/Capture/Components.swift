@@ -102,7 +102,7 @@ extension CaptureRecord {
     /// "App" or "App · “Window”", for the one-line source.
     var sourceLine: (app: String, window: String?) {
         var app = meta.app ?? (kind == .screenshot ? "Screenshot" : "Clipboard")
-        if source == .remote { app += " · other Mac" }
+        if source == .remote { app += " · other device" }
         return (app, meta.window.flatMap { $0.isEmpty ? nil : "“\($0)”" })
     }
 

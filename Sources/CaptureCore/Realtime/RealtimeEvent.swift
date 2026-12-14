@@ -31,12 +31,15 @@ public struct RealtimeEvent: Equatable, Sendable {
 /// `GET /api/realtime/token?client=mac`: a 1-hour, subscribe-only token for the account's channel.
 public struct RealtimeToken: Decodable, Sendable, Equatable {
     public var token: String
-    /// Unix milliseconds.
+    /// Unix milliseconds, by Ably's clock.
     public var expires: Int
+    /// Milliseconds the token lasts from when it was fetched; time refreshes from this with
+    /// this Mac's clock. Optional only for an API from before it was added.
+    public var ttl: Int?
     public var channel: String
     public var host: String
 
-    public init(token: String, expires: Int, channel: String, host: String) {
-        self.token = token; self.expires = expires; self.channel = channel; self.host = host
+    public init(token: String, expires: Int, ttl: Int? = nil, channel: String, host: String) {
+        self.token = token; self.expires = expires; self.ttl = ttl; self.channel = channel; self.host = host
     }
 }

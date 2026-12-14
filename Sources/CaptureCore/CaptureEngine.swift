@@ -50,8 +50,11 @@ public final class CaptureEngine {
     /// Waits before acting on another device's `capture.created`, so this Mac's own upload
     /// (whose event can arrive before the upload's response) has landed first.
     @ObservationIgnored private let settle: @Sendable (Duration) async -> Void
-    /// Work started by realtime events, so tests (and nothing else) can wait for it.
-    @ObservationIgnored private var remoteWork: [Task<Void, Never>] = []
+    /// Work started by realtime events, each removed when it finishes (tests wait on it).
+    @ObservationIgnored private var remoteWork: [UUID: Task<Void, Never>] = [:]
+    /// Captures deleted elsewhere recently, so a download already under way can't bring one back.
+    @ObservationIgnored private var deletedRemote: [String] = []
+    private static let deletedMemory = 200
     /// publicIds being fetched from elsewhere right now.
     @ObservationIgnored private var fetchingRemote: Set<String> = []
     @ObservationIgnored private let downloads = DownloadGate(limit: 2)
@@ -290,30 +293,54 @@ public final class CaptureEngine {
         }
     }
 
-    /// After (re)connecting: adds the account's newest captures this Mac is missing, as long
-    /// as they're newer than the oldest one it keeps (or any, when it keeps none).
+    static let catchUpCount = 20
+
+    /// After (re)connecting, makes the account's newest captures match the server:
+    /// adds the ones this Mac is missing (newer than the oldest it keeps, or any when it keeps
+    /// none), refreshes the links and sharing of the ones it has, and removes uploaded ones the
+    /// server no longer lists within that window (deleted while this Mac was away).
     public func catchUp() async {
-        guard let recent = try? await api.recentCaptures(limit: Self.recentCount) else { return }
+        guard let recent = try? await api.recentCaptures(limit: Self.catchUpCount) else { return }
         let records = await store.records()
-        let oldest = records.last?.createdAt
+        let listed = Dictionary(recent.map { ($0.publicId, $0) }, uniquingKeysWith: { a, _ in a })
+        // The window the list speaks for: everything, if it came back short; otherwise from its oldest entry.
+        let windowStart: Date? = recent.count < Self.catchUpCount ? nil
+            : recent.map { Date(timeIntervalSince1970: TimeInterval($0.createdAt)) }.min()
+        let now = clock()
+        for record in records {
+            guard let publicId = record.remote?.publicId else { continue }
+            if let fresh = listed[publicId] {
+                if fresh.shared != record.remote?.shared || fresh.privateUrl != record.remote?.privateUrl {
+                    _ = await save(fresh, for: record.id, at: now)
+                }
+            } else if windowStart.map({ record.createdAt >= $0 }) ?? true {
+                try? await store.remove(record.id)
+            }
+        }
+        let oldest = await store.records().last?.createdAt
         for capture in recent where !records.contains(where: { $0.remote?.publicId == capture.publicId }) {
             if let oldest, Date(timeIntervalSince1970: TimeInterval(capture.createdAt)) <= oldest { continue }
             track { await self.addRemote(capture.publicId, known: capture, settleFirst: false) }
         }
+        await reload()
     }
 
     /// Waits for every fetch and download realtime events have started.
     public func waitForRemoteWork() async {
-        while !remoteWork.isEmpty {
-            let pending = remoteWork
-            remoteWork = []
-            for task in pending { await task.value }
+        while let task = remoteWork.values.first {
+            await task.value
         }
     }
 
+    /// How many realtime jobs are still running.
+    var pendingRemoteWork: Int { remoteWork.count }
+
     private func track(_ work: @escaping @MainActor () async -> Void) {
-        remoteWork.removeAll { $0.isCancelled }
-        remoteWork.append(Task { await work() })
+        let id = UUID()
+        remoteWork[id] = Task {
+            await work()
+            self.remoteWork[id] = nil
+        }
     }
 
     private func hasRecord(for publicId: String) async -> Bool {
@@ -355,7 +382,7 @@ public final class CaptureEngine {
         // These pixels are already here: this Mac's own capture, still uploading.
         if inFlight.contains(image.pixelHash) { return }
         if await store.record(withPixelHash: image.pixelHash) != nil { return }
-        if await hasRecord(for: publicId) { return }
+        if await hasRecord(for: publicId) || deletedRemote.contains(publicId) { return }
 
         let id = UUID()
         let context = remote.context
@@ -383,6 +410,8 @@ public final class CaptureEngine {
     }
 
     private func removeRemote(_ publicId: String) async {
+        deletedRemote.append(publicId)
+        if deletedRemote.count > Self.deletedMemory { deletedRemote.removeFirst(deletedRemote.count - Self.deletedMemory) }
         for record in await store.records() where record.remote?.publicId == publicId {
             try? await store.remove(record.id)
         }

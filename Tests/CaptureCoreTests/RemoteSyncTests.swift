@@ -160,4 +160,62 @@ struct RemoteSyncTests {
         await h.engine.waitForRemoteWork()
         #expect(try #require(await records().first).source == .remote)
     }
+
+    // MARK: - Review fixes
+
+    @Test func deleteDuringDownloadDoesNotBringItBack() async throws {
+        h.api.downloadDelay.set(.milliseconds(80))
+        let c = remote("QQQQQQQQQQQQQQQQ", image: otherImage(40))
+        await h.engine.apply(created(c.publicId))
+        try await Task.sleep(for: .milliseconds(20))
+        await h.engine.apply(RealtimeEvent(kind: .deleted, publicId: c.publicId))
+        await h.engine.waitForRemoteWork()
+        #expect(await records().isEmpty)
+    }
+
+    @Test func catchUpRemovesCapturesDeletedElsewhereAndRefreshesTheRest() async throws {
+        // Three uploaded records; the server's newest-20 window covers the two newer ones.
+        let old = try await h.uploadedRecord(age: 0, remote: .sample(id: "RRRRRRRRRRRRRRR1"))
+        h.advance(60)
+        let kept = try await h.uploadedRecord(age: 0, remote: .sample(id: "RRRRRRRRRRRRRRR2", shared: false))
+        h.advance(60)
+        let gone = try await h.uploadedRecord(age: 0, remote: .sample(id: "RRRRRRRRRRRRRRR3"))
+        var keptNow = RemoteCapture.sample(id: "RRRRRRRRRRRRRRR2", shared: true)
+        keptNow.createdAt = Int(kept.createdAt.timeIntervalSince1970)
+        var older = RemoteCapture.sample(id: "RRRRRRRRRRRRRRR0")
+        older.createdAt = Int(kept.createdAt.timeIntervalSince1970) - 1
+        // A full window (limit 20 asked; the fake returns what it has), oldest entry just before `kept`.
+        h.api.recent.set([keptNow] + Array(repeating: older, count: 19))
+        await h.engine.catchUp()
+        await h.engine.waitForRemoteWork()
+        let ids = await records().compactMap(\.remote?.publicId)
+        #expect(!ids.contains("RRRRRRRRRRRRRRR3"))
+        #expect(ids.contains("RRRRRRRRRRRRRRR1")) // older than the window: can't tell, keep
+        #expect(await h.store.record(id: kept.id)?.remote?.shared == true)
+        _ = (old, gone)
+    }
+
+    @Test func catchUpWithAShortListRemovesAnythingMissing() async throws {
+        _ = try await h.uploadedRecord(age: 0, remote: .sample(id: "SSSSSSSSSSSSSSS1"))
+        h.api.recent.set([]) // the account has no captures left at all
+        await h.engine.catchUp()
+        await h.engine.waitForRemoteWork()
+        #expect(await records().isEmpty)
+    }
+
+    @Test func catchUpLeavesUnuploadedCapturesAlone() async throws {
+        await h.engine.ingest(h.png, source: .clipboard, frontmost: h.terminal, filename: nil)
+        h.api.recent.set([])
+        await h.engine.catchUp()
+        await h.engine.waitForRemoteWork()
+        #expect(await records().count == 1)
+    }
+
+    @Test func finishedRemoteWorkIsForgotten() async throws {
+        let c = remote("TTTTTTTTTTTTTTTT", image: otherImage(41))
+        await h.engine.apply(created(c.publicId))
+        for _ in 0..<100 where h.engine.pendingRemoteWork > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(h.engine.pendingRemoteWork == 0)
+        #expect(await records().count == 1)
+    }
 }

@@ -62,6 +62,8 @@ public actor RealtimeClient {
     static let maxBackoff: Double = 60
     static let stableAfter: TimeInterval = 60
     static let resumeWithin: TimeInterval = 120
+    /// A token error on a connection younger than this backs off instead of retrying at once.
+    static let tokenRetryAfter: TimeInterval = 10
 
     private let api: CaptureAPI
     private let transport: SSETransport
@@ -98,7 +100,11 @@ public actor RealtimeClient {
             if let last = lastEvent, now().timeIntervalSince(last.at) < Self.resumeWithin {
                 url += "&lastEvent=\(Self.escape(last.id))"
             }
-            let refreshAt = Date(timeIntervalSince1970: Double(token.expires) / 1000 - Self.refreshEarly)
+            // Timed from the token's ttl by this Mac's clock, so a clock that's off can't cause a
+            // refresh loop. Checked as lines arrive: Ably's keepalives come every ~15 s.
+            let fetchedAt = now()
+            let refreshAt = token.ttl.map { fetchedAt.addingTimeInterval(Double($0) / 1000 - Self.refreshEarly) }
+                ?? Date(timeIntervalSince1970: Double(token.expires) / 1000 - Self.refreshEarly)
             let opened = now()
             var ending = Ending.failed
             do {
@@ -122,10 +128,11 @@ public actor RealtimeClient {
                 log.info("realtime: stream ended: \(String(describing: type(of: error)), privacy: .public)")
             }
             if Task.isCancelled { return }
-            if now().timeIntervalSince(opened) >= Self.stableAfter { attempt = 0 }
+            let lived = now().timeIntervalSince(opened)
+            if lived >= Self.stableAfter { attempt = 0 }
             switch ending {
-            case .tokenExpired: attempt = 0
-            case .failed: if await !wait(&attempt) { return }
+            case .tokenExpired where lived >= Self.tokenRetryAfter: attempt = 0
+            case .tokenExpired, .failed: if await !wait(&attempt) { return }
             }
         }
     }

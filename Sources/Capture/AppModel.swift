@@ -42,6 +42,7 @@ final class AppModel {
     @ObservationIgnored private var timers: [Timer] = []
     /// The live-updates listener, while signed in.
     @ObservationIgnored private var realtime: Task<Void, Never>?
+    @ObservationIgnored private var realtimeID: UUID?
     @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "app")
 
     static let screenRecordingSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
@@ -197,6 +198,7 @@ final class AppModel {
         account = nil
         realtime?.cancel()
         realtime = nil
+        realtimeID = nil
     }
 
     /// Listens for changes made elsewhere (another Mac, the web) until signed out. The client
@@ -206,11 +208,17 @@ final class AppModel {
         guard realtime == nil, tokens.read() != nil else { return }
         let client = RealtimeClient(api: api)
         let engine = self.engine
+        let id = UUID()
+        realtimeID = id
         realtime = Task { [weak self] in
             await client.run(onEvent: { event in await engine.apply(event) },
                              onConnect: { _ in await engine.catchUp() })
-            // Ended: signed out (401) or cancelled.
-            self?.realtime = nil
+            // Ended: signed out (401) or cancelled. A sign-out and quick sign-in may already
+            // have started a newer listener; only clear the handle if it's still this one.
+            if self?.realtimeID == id {
+                self?.realtime = nil
+                self?.realtimeID = nil
+            }
         }
     }
 
