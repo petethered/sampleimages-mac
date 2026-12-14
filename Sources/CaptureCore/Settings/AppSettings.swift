@@ -15,9 +15,9 @@ public enum FolderWatchMode: String, CaseIterable, Sendable {
 @MainActor
 @Observable
 public final class AppSettings {
-    public static let defaultAPIBase = URL(string: "https://api.sampleimages.com")!
-    public static let defaultWebBase = URL(string: "https://capture.sampleimages.com")!
-    public static let defaultExcludedBundleIDs = [
+    nonisolated public static let defaultAPIBase = URL(string: "https://api.sampleimages.com")!
+    nonisolated public static let defaultWebBase = URL(string: "https://capture.sampleimages.com")!
+    nonisolated public static let defaultExcludedBundleIDs = [
         "com.1password.1password",
         "com.agilebits.onepassword7",
         "com.bitwarden.desktop",
