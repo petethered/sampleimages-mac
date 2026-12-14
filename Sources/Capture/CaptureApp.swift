@@ -11,7 +11,7 @@ struct CaptureApp: App {
             MenuView(model: model)
         } label: {
             Image(systemName: model.menuBarSymbol)
-                .onChange(of: model.engine.hudSerial) { hud.show(model.engine.lastHUD) }
+                .onChange(of: model.engine.hudMessageID) { hud.show(model.engine.hudMessage) }
         }
         .menuBarExtraStyle(.window)
 

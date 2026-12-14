@@ -9,13 +9,13 @@ struct PasteboardWatcherTests {
     let settings = AppSettings(defaults: UserDefaults(suiteName: "capture-tests-\(UUID().uuidString)")!)
     let png = Fixtures.encode(Fixtures.blocks(), as: .png)
 
-    private func watcher(_ seen: Locked<[(Data, String?)]>) -> PasteboardWatcher {
+    private func watcher(_ seen: Locked<[Data]>) -> PasteboardWatcher {
         PasteboardWatcher(pasteboard: pasteboard, settings: settings, frontmost: { nil },
-                          onImage: { data, app in seen.mutate { $0.append((data, app)) } })
+                          onImage: { data in seen.mutate { $0.append(data) } })
     }
 
     @Test func emitsOnNewImage() {
-        let seen = Locked<[(Data, String?)]>([])
+        let seen = Locked<[Data]>([])
         let w = watcher(seen)
         w.poll()
         pasteboard.clearContents()
@@ -23,14 +23,14 @@ struct PasteboardWatcherTests {
         w.poll()
         w.poll()
         #expect(seen.get().count == 1)
-        #expect(seen.get().first?.0 == png)
+        #expect(seen.get().first == png)
         pasteboard.releaseGlobally()
     }
 
     @Test func ignoresWhatWasThereAtStart() {
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
-        let seen = Locked<[(Data, String?)]>([])
+        let seen = Locked<[Data]>([])
         let w = watcher(seen)
         w.poll()
         #expect(seen.get().isEmpty)
@@ -38,7 +38,7 @@ struct PasteboardWatcherTests {
     }
 
     @Test func ignoresSelfWrite() {
-        let seen = Locked<[(Data, String?)]>([])
+        let seen = Locked<[Data]>([])
         let w = watcher(seen)
         let writer = ClipboardWriter(pasteboard: pasteboard) { w.ignore(changeCount: $0) }
         writer.copyImage(png)
@@ -50,7 +50,7 @@ struct PasteboardWatcherTests {
     }
 
     @Test func ignoresWhilePaused() {
-        let seen = Locked<[(Data, String?)]>([])
+        let seen = Locked<[Data]>([])
         let w = watcher(seen)
         settings.paused = true
         pasteboard.clearContents()
@@ -63,7 +63,7 @@ struct PasteboardWatcherTests {
     }
 
     @Test func ignoresConcealedImage() {
-        let seen = Locked<[(Data, String?)]>([])
+        let seen = Locked<[Data]>([])
         let w = watcher(seen)
         pasteboard.clearContents()
         pasteboard.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
@@ -73,16 +73,17 @@ struct PasteboardWatcherTests {
         pasteboard.releaseGlobally()
     }
 
-    @Test func readsImageFileURL() throws {
+    @Test func readsImageFileURL() async throws {
         let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appending(path: "photo.png")
         try png.write(to: file)
-        let seen = Locked<[(Data, String?)]>([])
+        let seen = Locked<[Data]>([])
         let w = watcher(seen)
         pasteboard.clearContents()
         pasteboard.writeObjects([file as NSURL])
         w.poll()
-        #expect(seen.get().first?.0 == png)
+        for _ in 0..<40 where seen.get().isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(seen.get().first == png)
         pasteboard.releaseGlobally()
     }
 }
@@ -105,18 +106,3 @@ struct ClipboardWriterTests {
     }
 }
 
-@MainActor
-struct ScreenshotSignalTests {
-    @Test func recentWithinTwoSeconds() {
-        let running = Locked(false)
-        let signal = ScreenshotSignal(isRunning: { running.get() }, observe: false)
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        #expect(!signal.recentlyActive(now: t0))
-        running.set(true)
-        #expect(signal.recentlyActive(now: t0))
-        running.set(false)
-        signal.noteTerminated(at: t0)
-        #expect(signal.recentlyActive(now: t0.addingTimeInterval(2)))
-        #expect(!signal.recentlyActive(now: t0.addingTimeInterval(2.5)))
-    }
-}

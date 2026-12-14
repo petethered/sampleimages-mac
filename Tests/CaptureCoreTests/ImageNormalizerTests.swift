@@ -69,4 +69,16 @@ struct ImageNormalizerTests {
         #expect(image.width == 320)
         #expect(ImageNormalizer.cgImage(Data("nope".utf8)) == nil)
     }
+
+    @Test func macOSScreenshotMarkerDetected() throws {
+        let shot = Fixtures.encode(Fixtures.blocks(), as: .png, userComment: "Screenshot")
+        #expect(try ImageNormalizer.normalize(shot).isScreenshot)
+        #expect(try !ImageNormalizer.normalize(Fixtures.encode(Fixtures.blocks(), as: .png)).isScreenshot)
+        #expect(try !ImageNormalizer.normalize(Fixtures.encode(Fixtures.blocks(), as: .png, userComment: "Holiday")).isScreenshot)
+    }
+
+    @Test func markerSurvivesTIFFConversion() throws {
+        let shot = Fixtures.encode(Fixtures.blocks(), as: .tiff, userComment: "Screenshot")
+        #expect(try ImageNormalizer.normalize(shot).isScreenshot)
+    }
 }

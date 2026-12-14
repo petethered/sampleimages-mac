@@ -6,23 +6,23 @@ import os
 /// Cmd-Shift-4 copies instead of saving a file).
 @MainActor
 public final class PasteboardWatcher {
-    public static let interval: TimeInterval = 0.3
+    nonisolated public static let interval: TimeInterval = 0.3
     /// Image files bigger than this are ignored rather than read into memory.
-    public static let maxFileBytes = 200 * 1024 * 1024
+    nonisolated public static let maxFileBytes = 200 * 1024 * 1024
 
     private let pasteboard: NSPasteboard
     private let settings: AppSettings
     private let frontmost: () -> NSRunningApplication?
-    private let onImage: (Data, String?) -> Void
+    private let onImage: (Data) -> Void
     private var lastChangeCount: Int
     private var ignored: Set<Int> = []
     private var timer: Timer?
     private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "pasteboard")
 
-    /// `onImage` gets the image bytes and the bundle id of the app that was frontmost.
+    /// `onImage` gets the image bytes.
     public init(pasteboard: NSPasteboard = .general, settings: AppSettings,
                 frontmost: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
-                onImage: @escaping (Data, String?) -> Void) {
+                onImage: @escaping (Data) -> Void) {
         self.pasteboard = pasteboard
         self.settings = settings
         self.frontmost = frontmost
@@ -60,20 +60,26 @@ public final class PasteboardWatcher {
         guard !settings.paused else { return }
 
         let types = pasteboard.types?.map(\.rawValue) ?? []
+        // Check the do-not-record markers before reading anything else, file URLs included.
+        guard !types.contains(where: PasteboardFilter.doNotRecord.contains) else { return }
         let files = fileURLs()
         let app = frontmost()?.bundleIdentifier
         let decision = PasteboardFilter.decide(types: types, fileURLTypes: files.map(Self.type(of:)),
                                                frontmostBundleID: app, excluded: settings.excludedBundleIDs)
         guard case .accept(let type) = decision else { return }
-        let data: Data?
         if type == .fileURL {
-            data = files.first.flatMap(Self.readFile)
-        } else {
-            data = pasteboard.data(forType: NSPasteboard.PasteboardType(type.identifier))
+            guard let file = files.first else { return }
+            // A copied file can be large: read it off the main thread.
+            Task { [onImage] in
+                guard let data = await Task.detached(priority: .userInitiated, operation: { Self.readFile(file) }).value,
+                      !data.isEmpty else { return }
+                onImage(data)
+            }
+            return
         }
-        guard let data, !data.isEmpty else { return }
+        guard let data = pasteboard.data(forType: NSPasteboard.PasteboardType(type.identifier)), !data.isEmpty else { return }
         log.info("clipboard image (\(type.identifier, privacy: .public), \(data.count, privacy: .public) bytes)")
-        onImage(data, app)
+        onImage(data)
     }
 
     private func fileURLs() -> [URL] {
@@ -81,12 +87,12 @@ public final class PasteboardWatcher {
         return pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
-    private static func type(of url: URL) -> UTType {
+    nonisolated private static func type(of url: URL) -> UTType {
         (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
             ?? UTType(filenameExtension: url.pathExtension) ?? .data
     }
 
-    private static func readFile(_ url: URL) -> Data? {
+    nonisolated private static func readFile(_ url: URL) -> Data? {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxFileBytes else { return nil }
         return try? Data(contentsOf: url)
     }

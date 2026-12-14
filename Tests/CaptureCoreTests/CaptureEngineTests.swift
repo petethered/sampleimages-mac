@@ -14,7 +14,6 @@ final class EngineHarness {
     let pasteboard = NSPasteboard(name: .init("capture-tests-\(UUID().uuidString)"))
     let settings = AppSettings(defaults: UserDefaults(suiteName: "capture-tests-\(UUID().uuidString)")!)
     let now = Locked(Date(timeIntervalSince1970: 1_797_000_000))
-    let screencaptureRunning = Locked(false)
     let api: FakeAPI
     let store: LocalStore
     let queue: UploadQueue
@@ -25,12 +24,10 @@ final class EngineHarness {
         store = LocalStore(root: root)
         let now = self.now
         queue = UploadQueue(store: store, api: api, clock: { now.get() }, sleep: { _ in })
-        let running = screencaptureRunning
         engine = CaptureEngine(
             settings: settings, store: store, queue: queue, api: api, analyzer: FakeAnalyzer(),
             context: SourceContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
             writer: ClipboardWriter(pasteboard: pasteboard) { _ in },
-            signal: ScreenshotSignal(isRunning: { running.get() }, observe: false),
             clock: { now.get() })
     }
 
@@ -43,7 +40,7 @@ final class EngineHarness {
 
     func upload() async {
         let engine = self.engine!
-        await queue.drain { r in await engine.queueChanged(r) }
+        await queue.drain { r in await engine.recordDidChange(r) }
     }
 
     func advance(_ seconds: TimeInterval) { now.mutate { $0 = $0.addingTimeInterval(seconds) } }
@@ -78,10 +75,10 @@ struct CaptureEngineTests {
         #expect(FileManager.default.fileExists(atPath: await h.store.thumbURL(for: r).path))
     }
 
-    @Test func screencaptureuiMakesScreenshot() async {
+    @Test func screenshotMarkedClipboardImageIsScreenshot() async {
         let h = EngineHarness()
-        h.screencaptureRunning.set(true)
-        await h.engine.ingest(h.png, source: .clipboard, frontmost: h.terminal, filename: nil)
+        let shot = Fixtures.encode(Fixtures.blocks(seed: 5), as: .png, userComment: "Screenshot")
+        await h.engine.ingest(shot, source: .clipboard, frontmost: h.terminal, filename: nil)
         #expect(h.engine.records.first?.kind == .screenshot)
         #expect(h.engine.records.first?.meta.kind == .screenshot)
     }
@@ -114,7 +111,7 @@ struct CaptureEngineTests {
         h.advance(10)
         await h.upload()
         #expect(h.clipboardString == RemoteCapture.sample().url)
-        #expect(h.engine.lastHUD == "✓ Link copied")
+        #expect(h.engine.hudMessage == "✓ Link copied")
         #expect(h.engine.records.first?.copyURLWhenUploadedBy == nil)
     }
 
@@ -135,7 +132,7 @@ struct CaptureEngineTests {
         h.advance(61)
         await h.upload()
         #expect(h.clipboardString == "something the user copied since")
-        #expect(h.engine.lastHUD == "Link ready in Capture")
+        #expect(h.engine.hudMessage == "Link ready in Capture")
     }
 
     @Test func hotkeyFailureLeavesClipboard() async {
@@ -143,7 +140,7 @@ struct CaptureEngineTests {
         await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil)
         await h.upload()
         #expect(h.clipboardString == nil)
-        #expect(h.engine.lastHUD == "⚠ Upload failed: retry")
+        #expect(h.engine.hudMessage == "⚠ Upload failed: retry")
     }
 
     @Test func clipboardUploadDoesNotCopy() async {
@@ -160,7 +157,7 @@ struct CaptureEngineTests {
         await h.engine.copyURL(r.id)
         #expect(h.clipboardString == RemoteCapture.sample(token: "fresh").url)
         #expect(h.api.fetched.get().isEmpty)
-        #expect(h.engine.lastHUD == "✓ Link copied")
+        #expect(h.engine.hudMessage == "✓ Link copied")
     }
 
     @Test func copyURLRefreshesStaleLink() async throws {
@@ -179,7 +176,7 @@ struct CaptureEngineTests {
         let r = try await h.uploadedRecord(age: 27 * 86_400, remote: remote)
         await h.engine.copyURL(r.id)
         #expect(h.clipboardString == nil)
-        #expect(h.engine.lastHUD == "Couldn't refresh the link: check your connection")
+        #expect(h.engine.hudMessage == "Couldn't refresh the link: check your connection")
     }
 
     @Test func copyURLOfflineStillValidCopies() async throws {

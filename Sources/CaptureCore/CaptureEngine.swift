@@ -11,7 +11,7 @@ public final class CaptureEngine {
     public static let hotkeyCopyWindow: TimeInterval = 60
     public static let recentCount = 20
 
-    public enum HUD {
+    public enum HUDMessage {
         public static let linkCopied = "✓ Link copied"
         public static let shareCopied = "✓ Share link copied"
         public static let aiCopied = "✓ Copied for AI paste"
@@ -24,10 +24,10 @@ public final class CaptureEngine {
 
     /// Newest first.
     public private(set) var records: [CaptureRecord] = []
-    /// The latest message for the floating HUD.
-    public private(set) var lastHUD: String?
+    /// The latest message for the floating HUDMessage.
+    public private(set) var hudMessage: String?
     /// Bumps on every HUD message, so the same text twice still shows.
-    public private(set) var hudSerial = 0
+    public private(set) var hudMessageID = 0
 
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let store: LocalStore
@@ -36,15 +36,14 @@ public final class CaptureEngine {
     @ObservationIgnored private let analyzer: ImageAnalyzing
     @ObservationIgnored private let context: SourceContextProvider
     @ObservationIgnored private let writer: ClipboardWriter
-    @ObservationIgnored private let signal: ScreenshotSignal
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "engine")
 
     public init(settings: AppSettings, store: LocalStore, queue: UploadQueue, api: CaptureAPI, analyzer: ImageAnalyzing,
-                context: SourceContextProvider, writer: ClipboardWriter, signal: ScreenshotSignal,
+                context: SourceContextProvider, writer: ClipboardWriter,
                 clock: @escaping () -> Date = { Date() }) {
         self.settings = settings; self.store = store; self.queue = queue; self.api = api; self.analyzer = analyzer
-        self.context = context; self.writer = writer; self.signal = signal; self.clock = clock
+        self.context = context; self.writer = writer; self.clock = clock
     }
 
     public func reload() async {
@@ -56,7 +55,6 @@ public final class CaptureEngine {
     /// Stores, analyses and queues a new capture. The same pixels twice make one capture.
     public func ingest(_ data: Data, source: CaptureSource, frontmost: FrontApp?, filename: String?) async {
         let now = clock()
-        let wasScreenshotUI = signal.recentlyActive(now: now)
         let normalized: NormalizedImage
         do {
             normalized = try await Task.detached(priority: .userInitiated) { try ImageNormalizer.normalize(data) }.value
@@ -77,7 +75,7 @@ public final class CaptureEngine {
         }.value
         let source_ = await info
 
-        let kind: CaptureKind = (source != .clipboard || wasScreenshotUI) ? .screenshot : .clipboard
+        let kind: CaptureKind = (source != .clipboard || normalized.isScreenshot) ? .screenshot : .clipboard
         let id = UUID()
         let meta = CaptureMeta(kind: kind, createdAt: Int(now.timeIntervalSince1970), app: source_.app,
                                window: source_.window, url: source_.url, ocr: analysis.ocr, tags: analysis.tags,
@@ -109,7 +107,7 @@ public final class CaptureEngine {
     }
 
     /// Called by the upload queue whenever a record changes.
-    public func queueChanged(_ record: CaptureRecord) async {
+    public func recordDidChange(_ record: CaptureRecord) async {
         await reload()
         guard let deadline = record.copyURLWhenUploadedBy else { return }
         switch record.status {
@@ -118,11 +116,11 @@ public final class CaptureEngine {
             if clock() <= deadline {
                 await copy(settings.controlShift4Copies, record.id)
             } else {
-                show(HUD.linkReady)
+                announce(HUDMessage.linkReady)
             }
         case .failed:
             await clearCopyDeadline(record.id)
-            show(HUD.uploadFailed)
+            announce(HUDMessage.uploadFailed)
         case .queued, .uploading, .held:
             break
         }
@@ -147,7 +145,7 @@ public final class CaptureEngine {
         }.value
         guard let png else { return }
         writer.copyImage(png)
-        show(HUD.imageCopied)
+        announce(HUDMessage.imageCopied)
     }
 
     public func copyURL(_ id: UUID) async { await copy(.defaultLink, id) }
@@ -157,7 +155,7 @@ public final class CaptureEngine {
     private func copy(_ kind: CopyKind, _ id: UUID) async {
         guard var record = await store.record(id: id) else { return }
         guard record.status == .uploaded, var remote = record.remote else {
-            show(HUD.stillUploading)
+            announce(HUDMessage.stillUploading)
             return
         }
         let now = clock()
@@ -167,12 +165,12 @@ public final class CaptureEngine {
                     remote = try await api.setShared(remote.publicId, true)
                     record = await save(remote, for: id, at: now) ?? record
                 } catch {
-                    show(HUD.refreshFailed)
+                    announce(HUDMessage.refreshFailed)
                     return
                 }
             }
             writer.copyString(remote.shareUrl)
-            show(HUD.shareCopied)
+            announce(HUDMessage.shareCopied)
             return
         }
         if LinkPolicy.needsRefresh(fetchedAt: record.remoteFetchedAt, now: now) {
@@ -181,17 +179,17 @@ public final class CaptureEngine {
                 record = await save(remote, for: id, at: now) ?? record
             } catch {
                 guard LinkPolicy.safeToCopy(remote.url, shared: remote.shared, now: now) else {
-                    show(HUD.refreshFailed)
+                    announce(HUDMessage.refreshFailed)
                     return
                 }
             }
         }
         if kind == .aiPaste {
             writer.copyString(AIPasteFormatter.format(record, link: remote.url, timeZone: .current))
-            show(HUD.aiCopied)
+            announce(HUDMessage.aiCopied)
         } else {
             writer.copyString(remote.url)
-            show(HUD.linkCopied)
+            announce(HUDMessage.linkCopied)
         }
     }
 
@@ -205,11 +203,9 @@ public final class CaptureEngine {
     }
 
     /// Shows a message in the HUD.
-    public func announce(_ message: String) { show(message) }
-
-    private func show(_ message: String) {
-        lastHUD = message
-        hudSerial += 1
+    public func announce(_ message: String) {
+        hudMessage = message
+        hudMessageID += 1
     }
 
     // MARK: - Search

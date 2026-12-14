@@ -51,11 +51,13 @@ enum Fixtures {
         return ctx.makeImage()!
     }
 
-    static func encode(_ image: CGImage, as type: UTType, quality: Double? = nil) -> Data {
+    /// `userComment` sets the EXIF user comment, which macOS sets to "Screenshot" on screenshots.
+    static func encode(_ image: CGImage, as type: UTType, quality: Double? = nil, userComment: String? = nil) -> Data {
         let data = NSMutableData()
         let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
         var props: [CFString: Any] = [:]
         if let quality { props[kCGImageDestinationLossyCompressionQuality] = quality }
+        if let userComment { props[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: userComment] }
         CGImageDestinationAddImage(dest, image, props as CFDictionary)
         CGImageDestinationFinalize(dest)
         return data as Data

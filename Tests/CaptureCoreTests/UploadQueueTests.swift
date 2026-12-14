@@ -67,7 +67,7 @@ struct UploadQueueTests {
         let api = FakeAPI(uploads: [.fail(.emailNotVerified), .ok(UploadResult(capture: .sample(), existing: false))])
         let q = queue(store, api)
         await q.drain { _ in }
-        await q.wake()
+        await q.requeueHeld()
         await q.drain { _ in }
         #expect(await store.records().first?.status == .uploaded)
     }
@@ -83,7 +83,7 @@ struct UploadQueueTests {
         #expect(await store.records().allSatisfy { $0.status == .queued })
         await q.drain { _ in }
         #expect(api.uploadCount == 1)
-        await q.resume()
+        await q.resumeAfterSignIn()
         #expect(await !q.signedOut)
     }
 
@@ -113,5 +113,55 @@ struct UploadQueueTests {
         let seen = Locked<[UploadStatus]>([])
         await queue(store, FakeAPI()).drain { r in seen.mutate { $0.append(r.status) } }
         #expect(seen.get() == [.uploading, .uploaded])
+    }
+}
+
+struct UploadQueueReviewTests {
+    @Test func kickCutsBackoffShort() async throws {
+        let root = tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalStore(root: root)
+        try await store.add(.sample(), image: Data("x".utf8), thumb: Data())
+        let api = FakeAPI(uploads: [.fail(.network("timedOut")), .ok(UploadResult(capture: .sample(), existing: false))])
+        // A real, long sleep: only a kick can end it in time.
+        let q = UploadQueue(store: store, api: api, sleep: { try await Task.sleep(for: $0 * 1000) })
+        let drained = Task { await q.drain { _ in } }
+        try await Task.sleep(for: .milliseconds(200))
+        await q.kick()
+        let start = ContinuousClock.now
+        await drained.value
+        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(await store.records().first?.status == .uploaded)
+    }
+
+    @Test func persistentServerErrorFailsAndQueueMovesOn() async throws {
+        let root = tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalStore(root: root)
+        let stuck = CaptureRecord.sample(createdAt: Date(timeIntervalSince1970: 1))
+        let next = CaptureRecord.sample(createdAt: Date(timeIntervalSince1970: 2))
+        try await store.add(stuck, image: Data("a".utf8), thumb: Data())
+        try await store.add(next, image: Data("b".utf8), thumb: Data())
+        let failures = Array(repeating: FakeAPI.Upload.fail(.server(500)), count: UploadQueue.maxServerAttempts)
+        let api = FakeAPI(uploads: failures + [.ok(UploadResult(capture: .sample(), existing: false))])
+        await UploadQueue(store: store, api: api, sleep: { _ in }).drain { _ in }
+        guard case .failed = await store.record(id: stuck.id)?.status else { Issue.record("stuck record should fail"); return }
+        #expect(await store.record(id: next.id)?.status == .uploaded)
+    }
+
+    @Test func networkErrorsDontCountTowardTheCap() async throws {
+        let root = tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalStore(root: root)
+        try await store.add(.sample(), image: Data("a".utf8), thumb: Data())
+        let offline = Array(repeating: FakeAPI.Upload.fail(.network("notConnectedToInternet")), count: UploadQueue.maxServerAttempts + 5)
+        let api = FakeAPI(uploads: offline + [.ok(UploadResult(capture: .sample(), existing: false))])
+        await UploadQueue(store: store, api: api, sleep: { _ in }).drain { _ in }
+        #expect(await store.records().first?.status == .uploaded)
+    }
+
+    @Test func requeueHeldPutsHeldBack() async throws {
+        let root = tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalStore(root: root)
+        try await store.add(.sample(status: .held("x")), image: Data(), thumb: Data())
+        await UploadQueue(store: store, api: FakeAPI(), sleep: { _ in }).requeueHeld()
+        #expect(await store.records().first?.status == .queued)
     }
 }

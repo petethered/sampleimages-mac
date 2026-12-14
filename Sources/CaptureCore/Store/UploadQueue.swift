@@ -7,6 +7,9 @@ public actor UploadQueue {
     public static let heldMessage = "Verify your email to upload"
     public static let maxBackoff = 300
     public static let heldRecheck: Duration = .seconds(300)
+    /// Server errors (5xx, rate limits) for one capture before it's marked failed, so it can't
+    /// block the queue forever. Network errors don't count: offline is offline for every capture.
+    public static let maxServerAttempts = 8
 
     private let store: LocalStore
     private let api: CaptureAPI
@@ -14,6 +17,9 @@ public actor UploadQueue {
     private let sleep: @Sendable (Duration) async throws -> Void
     private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "upload")
     private var wakeups: AsyncStream<Void>.Continuation?
+    /// The backoff wait in progress, so `kick()` can cut it short.
+    private var backoffWait: Task<Void, Error>?
+    private var backoffInterrupted = false
 
     /// Set when the API rejects the token. Nothing uploads until `resume()`.
     public private(set) var signedOut = false
@@ -40,16 +46,23 @@ public actor UploadQueue {
         defer { ticker.cancel() }
         continuation.yield()
         for await _ in stream {
-            await wake()
+            await requeueHeld()
             await drain(onChange: onChange)
         }
     }
 
-    /// Asks the loop to look for work now.
-    public func kick() { wakeups?.yield() }
+    /// Asks the loop to look for work now. A backoff wait in progress ends early and
+    /// retries straight away (a new capture after the network returns shouldn't wait 5 minutes).
+    public func kick() {
+        if let backoffWait {
+            backoffInterrupted = true
+            backoffWait.cancel()
+        }
+        wakeups?.yield()
+    }
 
     /// Clears the signed-out stop after a new sign-in, and looks for work.
-    public func resume() {
+    public func resumeAfterSignIn() {
         signedOut = false
         kick()
     }
@@ -64,7 +77,7 @@ public actor UploadQueue {
     }
 
     /// Held captures go back to queued, so the account check is retried.
-    func wake() async {
+    func requeueHeld() async {
         for r in await store.records() {
             if case .held = r.status { _ = try? await store.update(r.id) { $0.status = .queued } }
         }
@@ -89,6 +102,7 @@ public actor UploadQueue {
             return await finish(record.id, onChange) { $0.status = .failed("The image file is missing.") }
         }
         var attempt = 0
+        var serverAttempts = 0
         while true {
             do {
                 let result = try await api.upload(file: file, mime: record.mime, filename: record.imageFile, meta: record.meta)
@@ -98,7 +112,8 @@ public actor UploadQueue {
                     $0.remote = result.capture
                     $0.remoteFetchedAt = now
                 }
-            } catch let error as APIError {
+            } catch {
+                let error = error as? APIError ?? .network("transport")
                 switch error {
                 case .unauthorized:
                     signedOut = true
@@ -107,20 +122,45 @@ public actor UploadQueue {
                 case .emailNotVerified:
                     _ = await finish(record.id, onChange) { $0.status = .held(Self.heldMessage) }
                     return false
-                case .network, .server, .rateLimited:
+                case _ where error.isPermanent:
+                    let message = Self.message(for: error)
+                    return await finish(record.id, onChange) { $0.status = .failed(message) }
+                default:
+                    if case .network = error {} else { serverAttempts += 1 }
+                    if serverAttempts >= Self.maxServerAttempts {
+                        return await finish(record.id, onChange) { $0.status = .failed(Self.keptFailing) }
+                    }
                     attempt += 1
                     var retryAfter: Int?
                     if case .rateLimited(let after) = error { retryAfter = after }
                     log.info("upload retry \(attempt, privacy: .public): \(String(describing: error), privacy: .public)")
-                    do { try await sleep(Self.backoff(attempt: attempt, retryAfter: retryAfter)) } catch { return false }
-                default:
-                    let message = Self.message(for: error)
-                    return await finish(record.id, onChange) { $0.status = .failed(message) }
+                    switch await wait(Self.backoff(attempt: attempt, retryAfter: retryAfter)) {
+                    case .elapsed: break
+                    case .interrupted: attempt = 0
+                    case .cancelled: return false
+                    }
                 }
-            } catch {
-                attempt += 1
-                do { try await sleep(Self.backoff(attempt: attempt, retryAfter: nil)) } catch { return false }
             }
+        }
+    }
+
+    private enum WaitResult { case elapsed, interrupted, cancelled }
+
+    /// Waits out a backoff unless `kick()` ends it early.
+    private func wait(_ duration: Duration) async -> WaitResult {
+        backoffInterrupted = false
+        let task = Task { [sleep] in try await sleep(duration) }
+        backoffWait = task
+        defer { backoffWait = nil }
+        do {
+            try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            return .elapsed
+        } catch {
+            return backoffInterrupted ? .interrupted : .cancelled
         }
     }
 
@@ -135,6 +175,8 @@ public actor UploadQueue {
         if let retryAfter { return .seconds(min(max(retryAfter, 1), maxBackoff)) }
         return .seconds(min(1 << min(attempt, 16), maxBackoff))
     }
+
+    static let keptFailing = "The server kept failing on this one."
 
     static func message(for error: APIError) -> String {
         switch error {

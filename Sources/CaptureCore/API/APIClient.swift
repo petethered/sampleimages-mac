@@ -44,9 +44,9 @@ public final class APIClient: CaptureAPI {
         request.setValue(form.contentType, forHTTPHeaderField: "Content-Type")
         request.httpBody = form.body
         struct Existing: Decodable { let existing: Bool? }
-        let (data, _) = try await perform(request)
-        let capture: RemoteCapture = try decodeData(data)
-        let existing: Existing = try decodeData(data)
+        let (data, http) = try await perform(request)
+        let capture: RemoteCapture = try decodeData(data, status: http.statusCode)
+        let existing: Existing = try decodeData(data, status: http.statusCode)
         return UploadResult(capture: capture, existing: existing.existing ?? false)
     }
 
@@ -85,8 +85,8 @@ public final class APIClient: CaptureAPI {
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let (data, _) = try await perform(request)
-        return try decodeData(data)
+        let (data, http) = try await perform(request)
+        return try decodeData(data, status: http.statusCode)
     }
 
     /// Runs the request and turns every non-2xx answer or transport failure into an `APIError`.
@@ -104,11 +104,12 @@ public final class APIClient: CaptureAPI {
         return (data, http)
     }
 
-    private func decodeData<T: Decodable>(_ data: Data) throws -> T {
+    private func decodeData<T: Decodable>(_ data: Data, status: Int) throws -> T {
         do {
             return try JSONDecoder().decode(Envelope<T>.self, from: data).data
         } catch {
-            throw APIError.server(200)
+            // A 2xx we can't read won't read any better next time: don't retry it.
+            throw APIError.rejected(status: status, message: "The server's answer couldn't be read.")
         }
     }
 

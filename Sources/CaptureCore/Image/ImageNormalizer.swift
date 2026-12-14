@@ -13,6 +13,9 @@ public struct NormalizedImage: Sendable, Equatable {
     public var height: Int
     /// SHA-256 of the decoded pixels, so the same image in PNG and TIFF dedupes.
     public var pixelHash: String
+    /// macOS marks every screenshot (⌘⇧4, ⌘⇧3, `screencapture`) with the EXIF user comment
+    /// "Screenshot". It's the only reliable sign: the screenshot helper never shows as a running app.
+    public var isScreenshot: Bool
 }
 
 /// Turns pasteboard or file bytes into something the API accepts, under its size cap.
@@ -32,12 +35,14 @@ public enum ImageNormalizer {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { throw Failure.notAnImage }
         let hash = pixelHash(image)
+        let exif = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let isScreenshot = (exif?[kCGImagePropertyExifUserComment] as? String) == "Screenshot"
         let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
 
         func result(_ bytes: Data, _ t: UTType, _ img: CGImage) -> NormalizedImage {
             NormalizedImage(data: bytes, mime: t.preferredMIMEType ?? "application/octet-stream",
                             ext: t == .jpeg ? "jpg" : (t.preferredFilenameExtension ?? "bin"),
-                            width: img.width, height: img.height, pixelHash: hash)
+                            width: img.width, height: img.height, pixelHash: hash, isScreenshot: isScreenshot)
         }
 
         if let type, type == .png || type == .jpeg, data.count <= maxBytes {

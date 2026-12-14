@@ -152,3 +152,14 @@ struct APIClientTests {
         #expect(withLongTag.truncated().tags == [String(repeating: "t", count: 100)])
     }
 }
+
+struct APIClientReviewTests {
+    @Test func unreadable2xxIsPermanent() async {
+        let (session, _) = StubURLProtocol.session(.http(status: 201, body: #"{"meta":{"code":201},"data":{"oops":1}}"#))
+        let client = APIClient(base: URL(string: "https://api.example.test")!, session: session, token: { "t" })
+        await #expect(throws: APIError.rejected(status: 201, message: "The server's answer couldn't be read.")) {
+            _ = try await client.upload(file: Data([1]), mime: "image/png", filename: "x.png",
+                                        meta: CaptureMeta(kind: .clipboard, createdAt: 1, app: nil, window: nil, url: nil, ocr: "", tags: [], filename: nil))
+        }
+    }
+}

@@ -57,9 +57,9 @@ final class AppModel {
         self.writer = writer
         interactive = InteractiveCapture(cacheDir: Self.cacheDir)
         engine = CaptureEngine(settings: settings, store: store, queue: queue, api: api, analyzer: VisionAnalyzer(),
-                               context: SourceContextProvider(), writer: writer, signal: ScreenshotSignal())
+                               context: SourceContextProvider(), writer: writer)
 
-        pasteboardWatcher = PasteboardWatcher(settings: settings) { [weak self] data, _ in
+        pasteboardWatcher = PasteboardWatcher(settings: settings) { [weak self] data in
             self?.ingest(data, source: .clipboard, filename: nil)
         }
         watcherRef = pasteboardWatcher
@@ -77,7 +77,7 @@ final class AppModel {
         Task { await engine.reload() }
         Task { [queue] in
             await queue.run { [weak self] record in
-                await engine.queueChanged(record)
+                await engine.recordDidChange(record)
                 await self?.checkSignedOut()
             }
         }
@@ -161,7 +161,7 @@ final class AppModel {
                                               deviceName: deviceName)
             try tokens.write(result.token)
             account = Account(email: email.trimmingCharacters(in: .whitespaces), verified: result.emailVerified)
-            await queue.resume()
+            await queue.resumeAfterSignIn()
             await loadAccount()
         } catch let error as APIError {
             signInError = Self.signInMessage(error)
