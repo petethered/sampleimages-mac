@@ -35,10 +35,18 @@ struct LatestCard: View {
             }
 
             if let reason = record.failureReason {
-                HStack(spacing: DesignTokens.space8) {
-                    Text(reason).font(DesignTokens.meta).foregroundStyle(DesignTokens.problem)
+                // The reason can be a long API message: it wraps inside the card, so it can't
+                // widen the card past the menu (which centred and clipped everything).
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.space8) {
+                    Text(reason)
+                        .font(DesignTokens.meta)
+                        .foregroundStyle(DesignTokens.problem)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if case .failed = record.status {
                         Button("Retry") { model.retry(record.id) }.buttonStyle(.link).font(DesignTokens.meta)
+                            .fixedSize()
                     }
                 }
             }

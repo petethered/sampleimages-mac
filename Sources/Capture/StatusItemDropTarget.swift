@@ -66,14 +66,21 @@ private final class DropCatcher: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let usable = DropReader.mightAccept(sender.draggingPasteboard)
-        let operation = usable ? Self.operation(allowedBy: sender.draggingSourceOperationMask) : []
+        accepted = usable ? Self.operation(allowedBy: sender.draggingSourceOperationMask) : []
         log.notice("drag entered the menu-bar icon (usable: \(usable, privacy: .public), source allows: \(sender.draggingSourceOperationMask.rawValue, privacy: .public))")
-        if !operation.isEmpty { button?.highlight(true) }
-        return operation
+        if !accepted.isEmpty { button?.highlight(true) }
+        return accepted
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        button?.isHighlighted == true ? Self.operation(allowedBy: sender.draggingSourceOperationMask) : []
+    /// What draggingEntered accepted, answered on every move. (Asking the button whether it's
+    /// highlighted doesn't work: macOS can reset a status button's highlight mid-drag.)
+    private var accepted: NSDragOperation = []
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { accepted }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        log.notice("drop about to happen on the menu-bar icon")
+        return !accepted.isEmpty
     }
 
     /// Capture only ever reads what's dropped, so any operation the source allows will do:
@@ -85,8 +92,15 @@ private final class DropCatcher: NSView {
         return []
     }
 
-    override func draggingExited(_ sender: NSDraggingInfo?) { button?.highlight(false) }
-    override func draggingEnded(_ sender: NSDraggingInfo) { button?.highlight(false) }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        log.notice("drag left the menu-bar icon")
+        button?.highlight(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        log.notice("drag ended (operation: \(sender.draggingSourceOperationMask.rawValue, privacy: .public))")
+        button?.highlight(false)
+    }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         button?.highlight(false)
