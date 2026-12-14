@@ -32,7 +32,7 @@ private struct MenuBarLabel: View {
         Image(systemName: model.menuBarSymbol)
             .onChange(of: model.engine.hudMessageID) { hud.show(model.engine.hudMessage) }
             .task {
-                StatusItemDropTarget.install { [model] pasteboard in model.handleDrop(pasteboard) }
+                StatusItemDropTarget.install { [model] pasteboard in model.ingestDrop(pasteboard) }
                 if UserDefaults.standard.bool(forKey: "openSettingsOnLaunch") { openWindow(id: "settings") }
             }
     }

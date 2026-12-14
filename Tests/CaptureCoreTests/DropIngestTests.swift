@@ -27,6 +27,12 @@ struct DropIngestTests {
         #expect(h.engine.hudMessage == "✓ Link copied")
     }
 
+    @Test func severalImagesSayLinksWhileUploading() async {
+        let h = EngineHarness()
+        await h.engine.ingestDropped([image(1), image(2)], skipped: 0, failedDownloads: 0, frontmost: nil)
+        #expect(h.engine.hudMessage == HUD.dropUploadingSeveral)
+    }
+
     @Test func severalDroppedImagesCopyAllLinksInDropOrderOnce() async {
         let h = EngineHarness(api: FakeAPI(uploads: ["A", "B", "C"].map { .ok(UploadResult(capture: .sample(id: "id\($0)"), existing: false)) }))
         await h.engine.ingestDropped([image(1, name: "1.png"), image(2, name: "2.png"), image(3, name: "3.png")],
@@ -145,7 +151,7 @@ struct DropIngestTests {
         let h = EngineHarness()
         await h.engine.ingestDropped([image(1)], skipped: 0, failedDownloads: 0, frontmost: nil)
         h.advance(61)
-        await h.engine.dropDeadlinesPassed()
+        await h.engine.expireDropBatches()
         #expect(h.engine.hudMessage == HUD.linksReady)
         await h.upload()
         #expect(h.clipboardString == nil)

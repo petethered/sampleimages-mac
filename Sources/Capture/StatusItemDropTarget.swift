@@ -1,17 +1,19 @@
 import AppKit
 import CaptureCore
 import os
-import UniformTypeIdentifiers
 
 /// Makes the menu-bar icon take dropped images. SwiftUI's `MenuBarExtra` has no drop API,
 /// so this finds the icon's `NSStatusBarButton` (in this app's `NSStatusBarWindow`) and lays
 /// a transparent view over it. The view ignores clicks (`hitTest` returns nil), so the menu
 /// still opens as before; AppKit routes drags by registered types, not by hit-testing.
+private let dropLog = Logger(subsystem: "com.meezer.capturesampleimages", category: "drop")
+
 @MainActor
 enum StatusItemDropTarget {
-    private static let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "drop")
+    private static var log: Logger { dropLog }
 
     /// Installs the drop catcher, retrying for up to 30 s while the status item appears.
+    /// `onDrop` runs during the drop itself, while the drag's data and promises are live.
     static func install(onDrop: @escaping @MainActor (NSPasteboard) -> Void) {
         Task { @MainActor in
             for _ in 0..<60 {
@@ -47,14 +49,13 @@ enum StatusItemDropTarget {
 /// Transparent, click-through view that accepts drags carrying something DropReader can use.
 /// Logs only that a drag arrived or dropped, never what it carried.
 private final class DropCatcher: NSView {
-    private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "drop")
+    private var log: Logger { dropLog }
     let onDrop: @MainActor (NSPasteboard) -> Void
 
     init(frame: NSRect, onDrop: @escaping @MainActor (NSPasteboard) -> Void) {
         self.onDrop = onDrop
         super.init(frame: frame)
-        registerForDraggedTypes([.fileURL, .URL, .png, .tiff, .init(UTType.jpeg.identifier), .init(UTType.heic.identifier)]
-            + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+        registerForDraggedTypes(DropReader.draggedTypes)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -64,11 +65,24 @@ private final class DropCatcher: NSView {
     private var button: NSStatusBarButton? { superview as? NSStatusBarButton }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let usable = !DropReader.items(from: sender.draggingPasteboard).items.isEmpty
-        log.notice("drag entered the menu-bar icon (usable: \(usable, privacy: .public))")
-        guard usable else { return [] }
-        button?.highlight(true)
-        return .copy
+        let usable = DropReader.mightAccept(sender.draggingPasteboard)
+        let operation = usable ? Self.operation(allowedBy: sender.draggingSourceOperationMask) : []
+        log.notice("drag entered the menu-bar icon (usable: \(usable, privacy: .public), source allows: \(sender.draggingSourceOperationMask.rawValue, privacy: .public))")
+        if !operation.isEmpty { button?.highlight(true) }
+        return operation
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        button?.isHighlighted == true ? Self.operation(allowedBy: sender.draggingSourceOperationMask) : []
+    }
+
+    /// Capture only ever reads what's dropped, so any operation the source allows will do:
+    /// copy when offered (Finder), else generic or link. A Dock stack offers only some of
+    /// these, and answering an operation the source doesn't allow makes the drop fail.
+    /// Never `.move`: a source could take that as leave to delete its copy.
+    static func operation(allowedBy mask: NSDragOperation) -> NSDragOperation {
+        for op: NSDragOperation in [.copy, .generic, .link] where mask.contains(op) { return op }
+        return []
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) { button?.highlight(false) }

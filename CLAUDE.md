@@ -17,7 +17,7 @@ The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple sili
 - `Auth/`: Keychain token.
 - `Image/`: normalising and Vision.
 - `Store/`: records and the upload queue.
-- `Inputs/`: where captures come from (clipboard, folder, Control-Shift-4) and their context.
+- `Inputs/`: where captures come from (clipboard, folder, Control-Shift-4, drops: `DropReader`, `DropLoader`, `RemoteImageFetcher`) and their context.
 - `Clipboard/`: writing, AI paste, link freshness.
 - `Hotkey/`.
 - `Settings/`.
@@ -74,9 +74,11 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **What a drop gives** (`DropReader`, for each pasteboard item, the first that applies):
   1. image files (read, never changed)
   2. image data, with the browser's address as its source
-  3. a file promise (Chrome), received into a temp folder that is deleted afterwards
+  3. a file promise (Chrome). It's taken up during the drop itself (`AppModel.ingestDrop` makes a `PendingPromise` per receiver), since AppKit expects that. DropLoader then waits up to 30 s for it, in drop order. The temp folder is deleted afterwards, and the file is judged by its bytes, not its name.
   4. an inline `data:` image
   5. an http(s) address, which `RemoteImageFetcher` downloads under the API's rules: public IPs only, default ports, at most 3 checked redirects, 10 s, 25 MB, image bytes, no cookies
+  - **Keep the address checks in step:** `RemoteImageFetcher.isPublicIP` and the API's `RemoteImage::isPublicIp` share their list of ranges and test vectors.
+- **Drag operations:** the catcher answers whichever of copy, generic or link the source allows (Dock stacks don't offer copy), and never move. Hovering checks pasteboard types only (`DropReader.mightAccept`).
 - **What happens next:**
   - The engine (`ingestDropped`) stores each image as source `.dropped`, keeping a browser image's address as the `url` context.
   - Once all have uploaded within 60 s, it copies their links, one per line, with one clipboard write.

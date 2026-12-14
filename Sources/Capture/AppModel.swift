@@ -121,11 +121,13 @@ final class AppModel {
         Task { await engine.ingest(data, source: source, frontmost: front, filename: filename) }
     }
 
-    /// Images dropped on the menu-bar icon or the open menu. The pasteboard is read now,
-    /// while the drag's data is still there; promises and downloads finish in the background.
-    func handleDrop(_ pasteboard: NSPasteboard) {
+    /// Images dropped on the menu-bar icon or the open menu. Runs during the drop: the
+    /// pasteboard is read and file promises are taken up now, while the drag is still live;
+    /// waiting for promises and downloads happens in the background.
+    func ingestDrop(_ pasteboard: NSPasteboard) {
         let (items, skipped) = DropReader.items(from: pasteboard)
-        let promises = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
+        let receivers = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
+        let promises = receivers.map { PendingPromise($0) }
         let front = currentFrontApp()
         let engine = self.engine
         Task {

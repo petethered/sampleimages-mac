@@ -65,6 +65,28 @@ struct DropReaderTests {
         #expect(source == "https://img.example.com/promised.png")
     }
 
+    @Test func promisesAreNumberedByEveryItemThatCarriesOne() {
+        let promiseType = NSPasteboard.PasteboardType(NSFilePromiseReceiver.readableDraggedTypes[0])
+        let first = NSPasteboardItem()
+        first.setData(png, forType: .png)
+        first.setData(Data("x".utf8), forType: promiseType)
+        let second = NSPasteboardItem()
+        second.setData(Data("y".utf8), forType: promiseType)
+        put([first, second])
+        let (items, _) = DropReader.items(from: pasteboard)
+        guard case .promise(let index, _) = items.last else { Issue.record("second isn't a promise"); return }
+        #expect(index == 1)
+    }
+
+    @Test func acceptsByTypeAloneWithoutReading() {
+        let item = NSPasteboardItem()
+        item.setString("hello", forType: .string)
+        put([item])
+        #expect(!DropReader.mightAccept(pasteboard))
+        put([fileItem(file("a.png", png))])
+        #expect(DropReader.mightAccept(pasteboard))
+    }
+
     @Test func dataURLIsDecoded() {
         let item = NSPasteboardItem()
         item.setString("data:image/png;base64,\(png.base64EncodedString())", forType: .URL)
@@ -120,97 +142,3 @@ struct DropReaderTests {
     }
 }
 
-struct FakeFetcher: RemoteImageFetching {
-    let answers: [String: Result<Data, RemoteImageFetcher.Failure>]
-    func fetch(_ url: URL) async throws -> Data { try answers[url.absoluteString, default: .failure(.unreachable)].get() }
-}
-
-struct FakePromise: PromiseReceiving {
-    let name: String
-    let data: Data
-    func receive(into directory: URL) async throws -> [URL] {
-        let url = directory.appending(path: name)
-        try data.write(to: url)
-        return [url]
-    }
-}
-
-struct DropLoaderTests {
-    let png = Fixtures.encode(Fixtures.blocks(seed: 3), as: .png)
-
-    @Test func downloadsRemoteItemsKeepingTheirAddressAndOrder() async {
-        let local = DroppedImage(data: Data([1]), filename: "a.png", sourceURL: nil)
-        let fetcher = FakeFetcher(answers: ["https://img.example.com/b.png": .success(png)])
-        let result = await DropLoader.load([.image(local), .remote(URL(string: "https://img.example.com/b.png")!)], promises: [], fetcher: fetcher)
-        #expect(result.images.map(\.filename) == ["a.png", "b.png"])
-        #expect(result.images[1].sourceURL == "https://img.example.com/b.png")
-        #expect(result.images[1].data == png)
-        #expect(result.failedDownloads == 0)
-    }
-
-    @Test func failedDownloadsAreCounted() async {
-        let result = await DropLoader.load([.remote(URL(string: "https://img.example.com/gone.png")!)], promises: [], fetcher: FakeFetcher(answers: [:]))
-        #expect(result.images.isEmpty)
-        #expect(result.failedDownloads == 1)
-    }
-
-    @Test func nonImageDownloadIsSkipped() async {
-        let fetcher = FakeFetcher(answers: ["https://x.example/page": .failure(.notImage)])
-        let result = await DropLoader.load([.remote(URL(string: "https://x.example/page")!)], promises: [], fetcher: fetcher)
-        #expect(result.skipped == 1)
-        #expect(result.failedDownloads == 0)
-    }
-
-    @Test func promisedFilesAreReadAndTheirFolderRemoved() async throws {
-        let promise = FakePromise(name: "photo.png", data: png)
-        let result = await DropLoader.load([.promise(index: 0, sourceURL: "https://img.example.com/photo.png")], promises: [promise], fetcher: FakeFetcher(answers: [:]))
-        #expect(result.images.map(\.filename) == ["photo.png"])
-        #expect(result.images.first?.data == png)
-        #expect(result.images.first?.sourceURL == "https://img.example.com/photo.png")
-        let left = FileManager.default.enumerator(at: DropLoader.promiseRoot, includingPropertiesForKeys: nil)?
-            .compactMap { ($0 as? URL)?.lastPathComponent } ?? []
-        #expect(!left.contains("photo.png"))
-    }
-
-    @Test func promisedNonImageIsSkipped() async {
-        let promise = FakePromise(name: "notes.txt", data: Data("hi".utf8))
-        let result = await DropLoader.load([.promise(index: 0, sourceURL: nil)], promises: [promise], fetcher: FakeFetcher(answers: [:]))
-        #expect(result.images.isEmpty)
-        #expect(result.skipped == 1)
-    }
-}
-
-struct RemoteImageFetcherTests {
-    @Test func onlyPublicAddressesCount() {
-        for ip in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
-                   "224.0.0.1", "::1", "::", "fc00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "not-an-ip"] {
-            #expect(!RemoteImageFetcher.isPublic(ip), "\(ip)")
-        }
-        #expect(RemoteImageFetcher.isPublic("93.184.216.34"))
-        #expect(RemoteImageFetcher.isPublic("2606:2800:220:1::"))
-    }
-
-    @Test func refusesSchemesPortsCredentialsAndLongURLs() async {
-        let fetcher = RemoteImageFetcher(resolver: { _ in ["93.184.216.34"] })
-        for address in ["ftp://x.example/a.png", "file:///etc/passwd", "https://u:p@x.example/a.png",
-                        "https://x.example:8443/a.png", "https://x.example/" + String(repeating: "a", count: 4000)] {
-            await #expect(throws: RemoteImageFetcher.Failure.refused, "\(address)") {
-                try await fetcher.fetch(URL(string: address)!)
-            }
-        }
-    }
-
-    @Test func refusesHostsResolvingToPrivateAddresses() async {
-        let fetcher = RemoteImageFetcher(resolver: { host in host == "sneaky.example" ? ["93.184.216.34", "10.0.0.5"] : [] })
-        await #expect(throws: RemoteImageFetcher.Failure.refused) { try await fetcher.fetch(URL(string: "https://sneaky.example/a.png")!) }
-        await #expect(throws: RemoteImageFetcher.Failure.refused) { try await fetcher.fetch(URL(string: "http://127.0.0.1/a.png")!) }
-        await #expect(throws: RemoteImageFetcher.Failure.unreachable) { try await fetcher.fetch(URL(string: "https://nowhere.example/a.png")!) }
-    }
-
-    @Test func recognisesImageBytes() {
-        #expect(RemoteImageFetcher.looksLikeImage(Fixtures.encode(Fixtures.blocks(seed: 1), as: .png)))
-        #expect(RemoteImageFetcher.looksLikeImage(Data([0xFF, 0xD8, 0xFF, 0xE0])))
-        #expect(RemoteImageFetcher.looksLikeImage(Data("RIFF\0\0\0\0WEBPVP8 ".utf8)))
-        #expect(!RemoteImageFetcher.looksLikeImage(Data("<!doctype html>".utf8)))
-    }
-}

@@ -24,8 +24,8 @@ public struct RemoteImageFetcher: RemoteImageFetching {
         case refused, unreachable, status, tooLarge, notImage
     }
 
-    public static let maxURLLength = 4000
-    public static let maxRedirects = 3
+    static let maxURLLength = 4000
+    static let maxRedirects = 3
     let resolver: @Sendable (String) -> [String]
     let maxBytes: Int
 
@@ -86,12 +86,14 @@ public struct RemoteImageFetcher: RemoteImageFetching {
         let literal = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         let ips = Self.isIP(literal) ? [literal] : resolver(host)
         guard !ips.isEmpty else { throw Failure.unreachable }
-        guard ips.allSatisfy(Self.isPublic) else { throw Failure.refused }
+        guard ips.allSatisfy(Self.isPublicIP) else { throw Failure.refused }
     }
 
     // MARK: - Addresses
 
-    public static func isPublic(_ address: String) -> Bool {
+    /// Only globally routable unicast addresses: the same list as the API's
+    /// `RemoteImage::isPublicIp` (keep the two in step; both test files share their vectors).
+    public static func isPublicIP(_ address: String) -> Bool {
         var v4 = in_addr()
         if inet_pton(AF_INET, address, &v4) == 1 {
             return isPublicV4(UInt32(bigEndian: v4.s_addr))
@@ -102,19 +104,24 @@ public struct RemoteImageFetcher: RemoteImageFetching {
         if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xFF && b[11] == 0xFF {
             return isPublicV4(UInt32(b[12]) << 24 | UInt32(b[13]) << 16 | UInt32(b[14]) << 8 | UInt32(b[15]))
         }
-        if b[0..<15].allSatisfy({ $0 == 0 }) { return false }              // :: and ::1
+        let first32 = UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3])
+        if b[0..<8].allSatisfy({ $0 == 0 }) { return false }               // ::/64: ::, ::1, SIIT, compatible
         if b[0] & 0xFE == 0xFC { return false }                            // fc00::/7 unique-local
-        if b[0] == 0xFE && b[1] & 0xC0 == 0x80 { return false }            // fe80::/10 link-local
+        if b[0] == 0xFE && b[1] & 0x80 == 0x80 { return false }            // fe80::/10, fec0::/10
         if b[0] == 0xFF { return false }                                   // multicast
-        if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8 { return false } // documentation
-        if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B { return false } // NAT64
+        if first32 >> 16 == 0x2002 { return false }                        // 6to4
+        if first32 == 0x2001_0000 { return false }                         // Teredo
+        if first32 == 0x2001_0DB8 { return false }                         // documentation
+        if first32 & 0xFFFF_FFF0 == 0x2001_0010 { return false }           // ORCHID
+        if first32 == 0x0064_FF9B { return false }                         // NAT64 /96 and /48
+        if first32 == 0x0100_0000 && b[4..<8].allSatisfy({ $0 == 0 }) { return false } // discard 100::/64
         return true
     }
 
     private static func isPublicV4(_ n: UInt32) -> Bool {
         let blocked: [(UInt32, UInt32)] = [
             (0x0000_0000, 8), (0x0A00_0000, 8), (0x6440_0000, 10), (0x7F00_0000, 8), (0xA9FE_0000, 16),
-            (0xAC10_0000, 12), (0xC000_0000, 24), (0xC000_0200, 24), (0xC0A8_0000, 16), (0xC612_0000, 15),
+            (0xAC10_0000, 12), (0xC000_0000, 24), (0xC000_0200, 24), (0xC058_6300, 24), (0xC0A8_0000, 16), (0xC612_0000, 15),
             (0xC633_6400, 24), (0xCB00_7100, 24), (0xE000_0000, 4), (0xF000_0000, 4),
         ]
         return !blocked.contains { base, bits in n >> (32 - bits) == base >> (32 - bits) }

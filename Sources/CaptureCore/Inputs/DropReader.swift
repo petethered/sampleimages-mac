@@ -35,21 +35,34 @@ public enum DropItem: Sendable, Equatable {
 ///
 /// Anything else (other files, folders, text, other schemes) is counted as skipped.
 public enum DropReader {
-    static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff, .init(UTType.jpeg.identifier), .init(UTType.heic.identifier)]
+    static let imageTypes: [NSPasteboard.PasteboardType] = PasteboardFilter.imageTypes.map { .init($0.identifier) }
+    static let promiseTypes: [NSPasteboard.PasteboardType] = NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }
+    /// Every type a drop target should register for.
+    public static let draggedTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL] + imageTypes + promiseTypes
+
+    /// A quick look at the types only, for hovering: reading the data would make a browser
+    /// render its image on every mouse move.
+    @MainActor
+    public static func mightAccept(_ pasteboard: NSPasteboard) -> Bool {
+        (pasteboard.pasteboardItems ?? []).contains { item in item.types.contains { draggedTypes.contains($0) } }
+    }
 
     @MainActor
     public static func items(from pasteboard: NSPasteboard) -> (items: [DropItem], skipped: Int) {
-        let promiseTypes = Set(NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
         var items: [DropItem] = []
         var skipped = 0
         var promises = 0
         for item in pasteboard.pasteboardItems ?? [] {
             let address = item.string(forType: .URL)
+            // readObjects(forClasses: [NSFilePromiseReceiver]) gives one receiver per item that
+            // carries a promise, whichever rule below is used, so count them all.
+            let hasPromise = item.types.contains(where: promiseTypes.contains)
+            defer { if hasPromise { promises += 1 } }
             if let fileURL = item.string(forType: .fileURL).flatMap(URL.init(string:)), fileURL.isFileURL {
                 if let image = readImageFile(fileURL) { items.append(.image(image)) } else { skipped += 1 }
             } else if let type = imageTypes.first(where: { item.types.contains($0) }), let data = item.data(forType: type) {
                 items.append(.image(DroppedImage(data: data, filename: nil, sourceURL: webAddress(address))))
-            } else if item.types.contains(where: promiseTypes.contains) {
+            } else if hasPromise {
                 items.append(.promise(index: promises, sourceURL: webAddress(address)))
                 promises += 1
             } else if let address, let found = fromAddress(address) {

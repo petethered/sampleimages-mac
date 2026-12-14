@@ -227,3 +227,23 @@ final class MemoryTokenStore: TokenStoring, @unchecked Sendable {
     func write(_ token: String) throws { lock.withLock { self.token = token } }
     func delete() { lock.withLock { token = nil } }
 }
+
+struct FakeFetcher: RemoteImageFetching {
+    let answers: [String: Result<Data, RemoteImageFetcher.Failure>]
+    func fetch(_ url: URL) async throws -> Data { try answers[url.absoluteString, default: .failure(.unreachable)].get() }
+}
+
+struct FakePromise: PromiseReceiving {
+    let name: String
+    let data: Data
+    func startReceiving(into directory: URL, done: @escaping @Sendable ([URL]) -> Void) {
+        let url = directory.appending(path: name)
+        try? data.write(to: url)
+        done([url])
+    }
+}
+
+/// A browser download that never finishes.
+struct StalledPromise: PromiseReceiving {
+    func startReceiving(into directory: URL, done: @escaping @Sendable ([URL]) -> Void) {}
+}

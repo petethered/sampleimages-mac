@@ -27,6 +27,7 @@ public final class CaptureEngine {
         public static let verifyForLink = "Verify your email to upload: the link will be in Capture"
         public static let stillUploadingLink = "Still uploading: the link will be in Capture"
         public static let dropUploading = "Uploading… the link will be copied when it's done"
+        public static let dropUploadingSeveral = "Uploading… the links will be copied when they're done"
         public static let onlyImages = "Only images can be uploaded"
         public static let linksReady = "Links ready in Capture"
         public static let downloadFailed = "Couldn't download that image"
@@ -34,7 +35,7 @@ public final class CaptureEngine {
     }
 
     /// Images dropped together: their links are copied together once all have uploaded.
-    struct DropBatch {
+    private struct DropBatch {
         var ids: [UUID]
         let deadline: Date
     }
@@ -168,15 +169,15 @@ public final class CaptureEngine {
         dropBatches[batchID] = DropBatch(ids: ids, deadline: clock().addingTimeInterval(Self.hotkeyCopyWindow))
         await settleDropBatches()
         guard dropBatches[batchID] != nil else { return }
-        announce(HUDMessage.dropUploading)
+        announce(ids.count == 1 ? HUDMessage.dropUploading : HUDMessage.dropUploadingSeveral)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.hotkeyCopyWindow))
-            await self?.dropDeadlinesPassed()
+            await self?.expireDropBatches()
         }
     }
 
     /// Batches whose 60 s are up stop waiting: their links stay in the menu.
-    public func dropDeadlinesPassed() async {
+    func expireDropBatches() async {
         let now = clock()
         let expired = dropBatches.filter { $0.value.deadline < now }
         guard !expired.isEmpty else { return }
@@ -199,6 +200,8 @@ public final class CaptureEngine {
                 default: remaining.append(record)
                 }
             }
+            // The awaits above let another settle run: act only if this batch still waits.
+            guard dropBatches[batchID] != nil else { continue }
             if held {
                 dropBatches[batchID] = nil
                 announce(HUDMessage.verifyForLink)
@@ -221,7 +224,7 @@ public final class CaptureEngine {
             }
             var links: [String] = []
             for record in remaining {
-                if let link = await currentLink(record.id) { links.append(link) }
+                if let link = try? await freshRemote(record.id).url { links.append(link) }
             }
             guard !links.isEmpty else {
                 announce(HUDMessage.refreshFailed)
@@ -232,20 +235,20 @@ public final class CaptureEngine {
         }
     }
 
-    /// The record's link, refreshed first when it's close to expiring (an image captured
-    /// long ago and dropped again). Nil when it can't be refreshed and isn't safe to copy.
-    private func currentLink(_ id: UUID) async -> String? {
-        guard let record = await store.record(id: id), var remote = record.remote else { return nil }
+    /// The record's links, refreshed from the API first when they're close to expiring.
+    /// When the refresh fails only because the network is down and the stored link is still
+    /// safe to hand out, the stored one is used; otherwise the error is thrown.
+    private func freshRemote(_ id: UUID) async throws -> RemoteCapture {
+        guard let record = await store.record(id: id), var remote = record.remote else { throw APIError.network("not uploaded") }
         let now = clock()
-        if LinkPolicy.needsRefresh(fetchedAt: record.remoteFetchedAt, now: now) {
-            do {
-                remote = try await api.capture(remote.publicId)
-                _ = await save(remote, for: id, at: now)
-            } catch {
-                guard Self.isTransient(error), LinkPolicy.safeToCopy(remote.url, shared: remote.shared, now: now) else { return nil }
-            }
+        guard LinkPolicy.needsRefresh(fetchedAt: record.remoteFetchedAt, now: now) else { return remote }
+        do {
+            remote = try await api.capture(remote.publicId)
+            _ = await save(remote, for: id, at: now)
+        } catch {
+            guard Self.isTransient(error), LinkPolicy.safeToCopy(remote.url, shared: remote.shared, now: now) else { throw error }
         }
-        return remote.url
+        return remote
     }
 
     /// Tells the user straight away when a Control-Shift-4 link can't arrive in time,
@@ -355,17 +358,13 @@ public final class CaptureEngine {
             announce(HUDMessage.shareCopied)
             return
         }
-        if LinkPolicy.needsRefresh(fetchedAt: record.remoteFetchedAt, now: now) {
-            do {
-                remote = try await api.capture(remote.publicId)
-                record = await save(remote, for: id, at: now) ?? record
-            } catch {
-                // Only being offline (or a server hiccup) justifies falling back to the stored link.
-                guard Self.isTransient(error), LinkPolicy.safeToCopy(remote.url, shared: remote.shared, now: now) else {
-                    announce(Self.message(for: error, fallback: HUDMessage.refreshFailed))
-                    return
-                }
-            }
+        do {
+            // Only being offline (or a server hiccup) justifies falling back to the stored link.
+            remote = try await freshRemote(id)
+            record = await store.record(id: id) ?? record
+        } catch {
+            announce(Self.message(for: error, fallback: HUDMessage.refreshFailed))
+            return
         }
         if kind == .aiPaste {
             writer.copyString(AIPasteFormatter.format(record, link: remote.url, timeZone: .current))
