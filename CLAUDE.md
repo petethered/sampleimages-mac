@@ -12,6 +12,17 @@ The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple sili
 - `Resources/Capture.entitlements`: Apple Events only (browser page addresses).
 - `bin/lib.sh`: shared colored output and the SUMMARY block.
 
+`Sources/CaptureCore/` folders:
+- `API/`: client, models, multipart.
+- `Auth/`: Keychain token.
+- `Image/`: normalising and Vision.
+- `Store/`: records and the upload queue.
+- `Inputs/`: where captures come from (clipboard, folder, Control-Shift-4) and their context.
+- `Clipboard/`: writing, AI paste, link freshness.
+- `Hotkey/`.
+- `Settings/`.
+- `CaptureEngine.swift`: ties these together.
+
 ## Commands (from `mac/`)
 
 ```sh
@@ -29,10 +40,30 @@ bin/build.sh --install           # + replace /Applications/Capture.app and launc
 - Never log the device token, OCR text, window titles or URLs. Use `os.Logger` (subsystem `com.meezer.capturesampleimages`) with `privacy: .private` for anything user-derived.
 - Never move, rename, modify or delete files in the user's screenshot folder.
 
+## Facts found the hard way
+
+- **Screenshots are recognised by EXIF, not by process.**
+  - macOS writes the EXIF user comment `Screenshot` into every screenshot, including ⌘⇧4 to the clipboard and `screencapture -c`.
+  - The screenshot helper never appears as a running app or sends launch/quit notifications, which was checked live on 2026-12-14.
+  - The pasteboard types don't help either: AppKit advertises PNG+TIFF for any PNG copy.
+- **A `ScrollView` inside a `MenuBarExtra` window has no natural height.** Give it an explicit one, or the list collapses to nothing.
+- **Finder puts a copied file's icon on the pasteboard as TIFF.** That's why a copy that includes a file URL is judged by the file.
+
+## Permissions
+
+- **Screen Recording:** needed for Control-Shift-4, and for window titles in the context. Without it, titles are blank. macOS asks the first time `screencapture -i` runs.
+- **Automation:** asked once per browser, for the page address. If it's denied, the address is skipped.
+- **The clipboard watcher needs neither.**
+
+## Left for Plan 4
+
+Notarization, Sparkle updates, the dmg and the download page.
+
 ## Where data lives
 
 - Settings: `UserDefaults` (domain `com.meezer.capturesampleimages`). The `apiBase` key overrides the API host for development: `defaults write com.meezer.capturesampleimages apiBase http://…`.
-- Captures, thumbnails and the upload queue: `~/Library/Application Support/Capture/`.
+- Captures, thumbnails and the upload queue: `~/Library/Application Support/Capture/` (`records.json`, `images/`, `thumbs/`; the newest 50).
+- Control-Shift-4 captures land in `~/Library/Caches/com.meezer.capturesampleimages/hotkey/` and are deleted once stored.
 - Device token: login Keychain, service `com.meezer.capturesampleimages`, account `deviceToken`.
 
 ## Testing against the live API
