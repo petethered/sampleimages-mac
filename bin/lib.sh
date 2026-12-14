@@ -19,6 +19,6 @@ summary() {
     local status=$1
     printf '\n===== SUMMARY (paste back to Claude) =====\n'
     printf 'result: %s\n' "$status"
-    printf '%s\n' "${SUMMARY[@]}"
     printf 'took: %ss\n' "$(( $(date +%s) - STARTED ))"
+    printf '%s\n' "${SUMMARY[@]}"
 }
