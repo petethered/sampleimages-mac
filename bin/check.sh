@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Builds the package and runs the unit tests. Usage: bin/check.sh [--filter <regex>]
+set -uo pipefail
+cd "$(dirname "$0")/.."
+source bin/lib.sh
+LOG_DIR=.build/check-logs; mkdir -p "$LOG_DIR"
+
+banner "Capture check"
+FILTER=()
+[[ "${1:-}" == "--filter" && -n "${2:-}" ]] && FILTER=(--filter "$2") && step "filter: $2"
+
+step "swift build (debug)"
+if swift build >"$LOG_DIR/build.log" 2>&1; then
+    WARNINGS=$(grep -c 'warning:' "$LOG_DIR/build.log" || true)
+    ok "build ok"; note "build: ok"
+    [[ "$WARNINGS" -gt 0 ]] && warn "$WARNINGS compiler warning(s), see $LOG_DIR/build.log"
+else
+    grep -E 'error:' "$LOG_DIR/build.log" | head -20
+    fail "build failed, see $LOG_DIR/build.log"; summary FAIL; exit 1
+fi
+
+step "swift test ${FILTER[*]+${FILTER[*]}}"
+swift test ${FILTER[@]+"${FILTER[@]}"} >"$LOG_DIR/test.log" 2>&1
+STATUS=$?
+grep -E '✘|error:' "$LOG_DIR/test.log" | head -30
+RESULT_LINE=$(grep -E 'Test run with' "$LOG_DIR/test.log" | tail -1 | sed 's/^[^T]*//')
+if [[ $STATUS -eq 0 ]]; then
+    ok "${RESULT_LINE:-tests passed}"; note "tests: ${RESULT_LINE:-passed}"
+    summary OK
+else
+    fail "${RESULT_LINE:-tests failed}, see $LOG_DIR/test.log"
+    summary FAIL; exit 1
+fi
