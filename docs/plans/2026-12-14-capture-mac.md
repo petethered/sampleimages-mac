@@ -14,15 +14,15 @@
 
 - macOS 14.0 minimum (`.macOS(.v14)`). Apple silicon only (arm64), as with uninet.
 - Swift 6 language mode, with strict concurrency errors on. UI and pasteboard code is `@MainActor`; Vision and file I/O run off the main actor.
-- Bundle id `com.meezer.capture`, display name **Capture**, `LSUIElement = YES` (no Dock icon). Version `0.1.0`, with the build number = `git rev-list --count HEAD`.
+- Bundle id `com.meezer.capturesampleimages`, display name **Capture**, `LSUIElement = YES` (no Dock icon). Version `0.1.0`, with the build number = `git rev-list --count HEAD`.
 - Signing: `Developer ID Application: MEEZER LLC (9D9QLD669R)`, `--options runtime`, entitlements `com.apple.security.automation.apple-events` only. Every build is signed with it, including dev builds, so Keychain items and the Screen Recording / Automation permissions survive rebuilds (they are tied to the signature).
 - Hosts: API `https://api.sampleimages.com`, web `https://capture.sampleimages.com`. A `UserDefaults` key `apiBase` overrides the API host for dev; nothing else does.
 - JSON bodies are sent with `Content-Type: application/json`. Requests use `Authorization: Bearer <token>`.
 - Limits from swagger `CaptureMeta`: app ≤ 200, window ≤ 1000, url ≤ 4000, ocr ≤ 100000 characters, tags ≤ 50 of ≤ 100 each, filename ≤ 500. Upload ≤ 25 MB (26 214 400 bytes). Truncate on the Mac; never send a field the API will reject with `invalidField`.
 - **Never move, rename, modify or delete a file in the user's screenshot folder.**
-- Never write the device token, OCR text, window titles or URLs to logs. Use `os.Logger` (subsystem `com.meezer.capture`) with `privacy: .private` for anything user-derived.
+- Never write the device token, OCR text, window titles or URLs to logs. Use `os.Logger` (subsystem `com.meezer.capturesampleimages`) with `privacy: .private` for anything user-derived.
 - Copy, verbatim: HUD `✓ Link copied`, `⚠ Upload failed: retry`. AI paste block format is in Task 9.
-- Local data lives in `~/Library/Application Support/Capture/` and the token in the login Keychain (service `com.meezer.capture`, account `deviceToken`).
+- Local data lives in `~/Library/Application Support/Capture/` and the token in the login Keychain (service `com.meezer.capturesampleimages`, account `deviceToken`).
 - CLI scripts (`bin/*.sh`) follow the user's verbose-output rule: figlet banner if `figlet` exists; cyan for progress, green for success, red for errors, yellow for warnings; end with `===== SUMMARY (paste back to Claude) =====` and a plain block.
 - Commits: subject and body only, with no AI attribution.
 
@@ -125,7 +125,7 @@ Repo root: `.gitignore` gains `mac/.build/` and `mac/build/`, and the root `CLAU
     - `setShared(_ publicId: String, _ shared: Bool) async throws -> RemoteCapture`
     - `me() async throws -> (email: String, emailVerified: Bool)`
   - `struct Multipart { init(boundary: String); mutating func addField(_ name: String, _ value: String); mutating func addFile(_ name: String, filename: String, mime: String, data: Data); var body: Data; var contentType: String }`.
-  - `protocol TokenStoring: Sendable { func read() -> String?; func write(_ token: String) throws; func delete() }`. `KeychainTokenStore` (`kSecClassGenericPassword`, service `com.meezer.capture`, account `deviceToken`, file-based login keychain, not the data-protection keychain, which needs a provisioning profile). `MemoryTokenStore` is for tests.
+  - `protocol TokenStoring: Sendable { func read() -> String?; func write(_ token: String) throws; func delete() }`. `KeychainTokenStore` (`kSecClassGenericPassword`, service `com.meezer.capturesampleimages`, account `deviceToken`, file-based login keychain, not the data-protection keychain, which needs a provisioning profile). `MemoryTokenStore` is for tests.
 
 - [ ] **Step 1: Write the tests.** Use a `StubURLProtocol` in `Fakes.swift` (it records the request and returns a canned status and body):
   - `signInSendsJSON`: `POST /api/device`, header `Content-Type: application/json`, body keys `email,password,name`; a 201 envelope gives the token.
@@ -136,7 +136,7 @@ Repo root: `.gitignore` gains `mac/.build/` and `mac/build/`, and the root `CLAU
   - `setSharedSendsPatchJSON`: `PATCH /api/capture/abc`, body `{"shared":true}`, JSON content type.
   - `metaTruncation`: a 2000-character window → 1000, 60 tags → 50, a 150-character tag → 100, 120 000-character OCR → 100 000.
   - `multipartLayout`: exact CRLF framing and closing boundary.
-  - `keychainRoundTrip` (`KeychainTokenStore` on service `com.meezer.capture.tests`, deleted afterwards).
+  - `keychainRoundTrip` (`KeychainTokenStore` on service `com.meezer.capturesampleimages.tests`, deleted afterwards).
 - [ ] **Step 2: Run `swift test --filter "APIClient|Multipart|TokenStore"`** → FAIL.
 - [ ] **Step 3: Implement.** Decode the envelope `{meta:{code,errorType,errorMessage}, data}`. Map errors by `errorType` first, then by status. A request timeout of 60 s for upload and 15 s otherwise.
 - [ ] **Step 4: Run the tests** → PASS.
@@ -221,13 +221,13 @@ Repo root: `.gitignore` gains `mac/.build/` and `mac/build/`, and the root `CLAU
 - Consumes: `AppSettings.excludedBundleIDs`, `AppSettings.paused`.
 - Produces:
   - `enum PasteboardDecision: Equatable { accept(UTType), skip(String) }`. `enum PasteboardFilter { static func decide(types: [String], fileURLTypes: [UTType], frontmostBundleID: String?, excluded: [String]) -> PasteboardDecision }`.
-    - Skip if any type is `org.nspasteboard.ConcealedType`, `org.nspasteboard.TransientType`, `org.nspasteboard.AutoGeneratedType` or `com.meezer.capture.self`.
+    - Skip if any type is `org.nspasteboard.ConcealedType`, `org.nspasteboard.TransientType`, `org.nspasteboard.AutoGeneratedType` or `com.meezer.capturesampleimages.self`.
     - Skip if the frontmost app is excluded.
     - Accept `public.png` > `public.jpeg` > `public.heic` > `public.tiff`, in that preference.
     - Otherwise accept a single file URL whose type conforms to `public.image` (excluding PDF).
     - Otherwise skip.
   - `@MainActor final class PasteboardWatcher` (init `(pasteboard: NSPasteboard, settings: AppSettings, frontmost: @escaping () -> NSRunningApplication?, onImage: @escaping (Data, String?) -> Void)`), with `start()` (0.3 s `Timer`), `stop()` and `func ignore(changeCount: Int)`. It reads only on accept. It passes the bytes and the frontmost bundle id. It skips change counts registered through `ignore` and does nothing while `paused`.
-  - `@MainActor final class ClipboardWriter` (init `(pasteboard: NSPasteboard, onWrite: (Int) -> Void)`), with `copyImage(_ png: Data)` and `copyString(_ s: String)`. Each write adds the `com.meezer.capture.self` type (empty data) and reports the new `changeCount` to `onWrite`, which feeds `PasteboardWatcher.ignore`.
+  - `@MainActor final class ClipboardWriter` (init `(pasteboard: NSPasteboard, onWrite: (Int) -> Void)`), with `copyImage(_ png: Data)` and `copyString(_ s: String)`. Each write adds the `com.meezer.capturesampleimages.self` type (empty data) and reports the new `changeCount` to `onWrite`, which feeds `PasteboardWatcher.ignore`.
   - `@MainActor final class ScreenshotSignal`. It observes `NSWorkspace` launch and terminate for bundle id `com.apple.screencaptureui`. `func recentlyActive(now: Date) -> Bool` is true if it's running, or terminated ≤ 2 s ago. The engine uses it to tag `.screenshot` vs `.clipboard`.
 
 - [ ] **Step 1: Write the tests.** `PasteboardFilterTests` is table-driven:
@@ -248,7 +248,7 @@ Repo root: `.gitignore` gains `mac/.build/` and `mac/build/`, and the root `CLAU
   - `ignoresWhilePaused`;
   - `ignoresConcealedImage`.
 
-  `ClipboardWriterTests`: `markedAsSelf`, where the written pasteboard types include `com.meezer.capture.self` and the reported changeCount equals `pasteboard.changeCount`.
+  `ClipboardWriterTests`: `markedAsSelf`, where the written pasteboard types include `com.meezer.capturesampleimages.self` and the reported changeCount equals `pasteboard.changeCount`.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement** (drive the timer via a `func poll()` the tests call directly). **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `Add clipboard image watcher with concealed and self-write filtering`.
 
@@ -421,7 +421,7 @@ Repo root: `.gitignore` gains `mac/.build/` and `mac/build/`, and the root `CLAU
 - Modify: `mac/CLAUDE.md`, `CLAUDE.md`, `docs/progress/index.html`
 
 - [ ] **Step 1: Live run** with Pete's account (`credentials/capture-account.txt`), installed from `/Applications`. Record each result:
-  1. Sign in → the token is in the Keychain (`security find-generic-password -s com.meezer.capture` finds it) and `GET /api/me` → 200.
+  1. Sign in → the token is in the Keychain (`security find-generic-password -s com.meezer.capturesampleimages` finds it) and `GET /api/me` → 200.
   2. **Cmd-Shift-4** (copies to the clipboard on this Mac) → a row appears, ⟳ → ✓, kind `screenshot`, OCR present. Paste in Terminal still pastes the image (the native behaviour is untouched).
   3. Copy URL → `curl -sI <url>` from the server over SSH → 200 `image/png`. Copy share URL → `curl -sI` without the token → 200. Copy for AI paste → the block matches the format.
   4. **Control-Shift-4** → crosshair, select → HUD `✓ Link copied`, and the clipboard holds the URL. Esc → nothing uploads.
