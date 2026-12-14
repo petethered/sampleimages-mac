@@ -19,6 +19,8 @@ public final class APIClient: CaptureAPI {
     private let session: URLSession
     private let token: @Sendable () -> String?
 
+    /// The API's limit for a device name (it counts bytes; a longer one is replaced with "Mac").
+    static let deviceNameBytes = 100
     static let uploadTimeout: TimeInterval = 60
     static let requestTimeout: TimeInterval = 15
 
@@ -32,7 +34,8 @@ public final class APIClient: CaptureAPI {
         struct Body: Encodable { let email, password, name: String }
         struct Me: Decodable { let emailVerified: Bool }
         struct Signed: Decodable { let token: String; let user: Me }
-        let signed: Signed = try await send(json("POST", "/api/device", Body(email: email, password: password, name: deviceName), auth: false))
+        let name = Self.prefix(deviceName, maxUTF8Bytes: Self.deviceNameBytes)
+        let signed: Signed = try await send(json("POST", "/api/device", Body(email: email, password: password, name: name), auth: false))
         return (signed.token, signed.user.emailVerified)
     }
 
@@ -141,6 +144,17 @@ public final class APIClient: CaptureAPI {
 
     private static func retryAfter(_ response: HTTPURLResponse) -> Int? {
         response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    }
+
+    /// The longest prefix of whole characters that fits in `maxUTF8Bytes`.
+    static func prefix(_ s: String, maxUTF8Bytes: Int) -> String {
+        var out = "", used = 0
+        for ch in s {
+            let n = ch.utf8.count
+            guard used + n <= maxUTF8Bytes else { break }
+            out.append(ch); used += n
+        }
+        return out
     }
 
     private static func pathSafe(_ id: String) -> String {

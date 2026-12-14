@@ -97,7 +97,7 @@ public actor UploadQueue {
         if let r = try? await store.update(record.id, { $0.status = .uploading }) { await onChange(r) }
         let file: Data
         do {
-            file = try Data(contentsOf: await store.imageURL(for: record))
+            file = try Data(contentsOf: store.imageURL(for: record))
         } catch {
             return await finish(record.id, onChange) { $0.status = .failed("The image file is missing.") }
         }

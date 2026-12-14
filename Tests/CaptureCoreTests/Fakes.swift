@@ -193,3 +193,13 @@ func tempDir() -> URL {
     try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
 }
+
+/// An in-memory token store for tests and previews.
+final class MemoryTokenStore: TokenStoring, @unchecked Sendable {
+    private var token: String?
+    private let lock = NSLock()
+    init(_ token: String? = nil) { self.token = token }
+    func read() -> String? { lock.withLock { token } }
+    func write(_ token: String) throws { lock.withLock { self.token = token } }
+    func delete() { lock.withLock { token = nil } }
+}

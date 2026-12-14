@@ -20,5 +20,7 @@ summary() {
     printf '\n===== SUMMARY (paste back to Claude) =====\n'
     printf 'result: %s\n' "$status"
     printf 'took: %ss\n' "$(( $(date +%s) - STARTED ))"
-    printf '%s\n' "${SUMMARY[@]}"
+    # bash 3.2 (macOS) treats an empty array as unbound under set -u.
+    [[ ${#SUMMARY[@]} -gt 0 ]] && printf '%s\n' "${SUMMARY[@]}"
+    return 0
 }

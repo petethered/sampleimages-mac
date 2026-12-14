@@ -6,6 +6,7 @@ import SwiftUI
 final class HUDController {
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
+    private var generation = 0
 
     func show(_ message: String?) {
         guard let message else { return }
@@ -28,11 +29,14 @@ final class HUDController {
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         hideTask?.cancel()
+        generation += 1
+        let shown = generation
         hideTask = Task {
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; panel.animator().alphaValue = 0 }) {
-                MainActor.assumeIsolated { panel.orderOut(nil) }
+                // A newer message may have arrived during the fade: leave it on screen.
+                MainActor.assumeIsolated { if self.generation == shown { panel.orderOut(nil) } }
             }
         }
     }

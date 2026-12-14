@@ -55,7 +55,7 @@ struct MenuView: View {
             notice("Sign in to upload: captures are queued.", action: "Sign in…") { openSettings() }
         } else if let held = model.heldMessage {
             notice("\(held). Check your inbox for the link; captures upload once it's done.", action: nil) {}
-        } else if let message = model.shortcutMessage {
+        } else if let message = model.shortcutUnavailable {
             notice(message, action: "Settings…") { openSettings() }
         }
     }

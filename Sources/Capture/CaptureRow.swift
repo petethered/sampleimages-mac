@@ -25,6 +25,7 @@ struct CaptureRow: View {
                 Button("Copy share URL") { Task { await model.engine.copyShareURL(record.id) } }.disabled(!ready)
                 Button("Copy for AI paste") { Task { await model.engine.copyAIPaste(record.id) } }.disabled(!ready)
                 statusLine
+                reason
             }
             .controlSize(.small)
             Spacer(minLength: 0)
@@ -55,12 +56,14 @@ struct CaptureRow: View {
             Text("·")
             Text(record.createdAt, format: .relative(presentation: .named))
             switch record.status {
+            case .queued where model.account == nil:
+                Image(systemName: "pause.circle").help("Waiting for you to sign in")
             case .queued, .uploading:
                 Image(systemName: "arrow.triangle.2.circlepath").help("Uploading")
             case .uploaded:
                 Image(systemName: "checkmark").foregroundStyle(.green).help("Uploaded")
-            case .failed(let message):
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(message)
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Button("Retry") { model.retry(record.id) }.buttonStyle(.link)
             case .held(let message):
                 Image(systemName: "pause.circle").help(message)
@@ -69,5 +72,15 @@ struct CaptureRow: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .lineLimit(1)
+    }
+
+    /// Why an upload failed or is waiting, under the status line.
+    @ViewBuilder var reason: some View {
+        switch record.status {
+        case .failed(let message), .held(let message):
+            Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        default:
+            EmptyView()
+        }
     }
 }

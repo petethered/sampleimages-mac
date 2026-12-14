@@ -74,7 +74,7 @@ private struct CapturePane: View {
                 List {
                     ForEach(settings.excludedBundleIDs, id: \.self) { id in
                         HStack {
-                            Text(id)
+                            Text(model.appName(id)).help(id)
                             Spacer()
                             Button("Remove") { settings.excludedBundleIDs.removeAll { $0 == id } }.buttonStyle(.link)
                         }
@@ -108,7 +108,7 @@ private struct ShortcutPane: View {
 
     var body: some View {
         Form {
-            LabeledContent("Capture and copy link") {
+            LabeledContent("Capture shortcut") {
                 ShortcutRecorder(current: settings.hotkey, onStart: { model.pauseHotkey() }) { combo in
                     if combo == settings.hotkey { model.resumeHotkey() } else { model.setHotkey(combo) }
                 }
@@ -116,12 +116,12 @@ private struct ShortcutPane: View {
             if let message = model.shortcutMessage {
                 Text(message).foregroundStyle(.red).font(.callout)
             }
-            Picker("The shortcut copies", selection: $settings.controlShift4Copies) {
-                Text("Default link").tag(CopyKind.defaultLink)
-                Text("Share link").tag(CopyKind.shareLink)
+            Picker("\(settings.hotkey?.display ?? "The shortcut") copies", selection: $settings.controlShift4Copies) {
+                Text("URL").tag(CopyKind.defaultLink)
+                Text("Share URL").tag(CopyKind.shareLink)
                 Text("AI paste block").tag(CopyKind.aiPaste)
             }
-            Text("Shows the same crosshair as ⌘⇧4. The link is copied once the upload finishes.")
+            Text("Shows the same crosshair as ⌘⇧4. The URL is copied once the upload finishes.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

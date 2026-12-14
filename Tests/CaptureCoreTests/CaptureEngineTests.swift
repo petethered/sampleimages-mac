@@ -72,7 +72,7 @@ struct CaptureEngineTests {
         #expect(r.meta.tags == ["terminal"])
         #expect(r.meta.kind == .clipboard)
         #expect(r.meta.createdAt == 1_797_000_000)
-        #expect(FileManager.default.fileExists(atPath: await h.store.thumbURL(for: r).path))
+        #expect(FileManager.default.fileExists(atPath: h.store.thumbURL(for: r).path))
     }
 
     @Test func screenshotMarkedClipboardImageIsScreenshot() async {

@@ -163,3 +163,15 @@ struct APIClientReviewTests {
         }
     }
 }
+
+struct DeviceNameTests {
+    @Test func longDeviceNameCutTo100Bytes() async throws {
+        let (session, stub) = StubURLProtocol.session(
+            .http(status: 201, body: envelope(#"{"token":"t","user":{"email":"a@b.c","emailVerified":true,"shareByDefault":false}}"#, code: 201)))
+        let client = APIClient(base: URL(string: "https://api.example.test")!, session: session, token: { nil })
+        _ = try await client.signIn(email: "a@b.c", password: "p", deviceName: String(repeating: "é", count: 80))
+        let name = try #require(stub.last?.json["name"] as? String)
+        #expect(name.utf8.count <= 100)
+        #expect(name == String(repeating: "é", count: 50))
+    }
+}

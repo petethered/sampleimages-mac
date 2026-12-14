@@ -174,7 +174,7 @@ public final class CaptureEngine {
     /// Copies the image itself (as PNG), so pasting locally works as before.
     public func copyImage(_ id: UUID) async {
         guard let record = await store.record(id: id) else { return }
-        let url = await store.imageURL(for: record)
+        let url = store.imageURL(for: record)
         let mime = record.mime
         let png = await Task.detached(priority: .userInitiated) { () -> Data? in
             guard let data = try? Data(contentsOf: url) else { return nil }

@@ -12,7 +12,7 @@ struct LocalStoreTests {
         let records = await reloaded.records()
         #expect(records.map(\.id) == [record.id])
         #expect(records.first?.meta.ocr == "hello")
-        let imageURL = await reloaded.imageURL(for: record)
+        let imageURL = reloaded.imageURL(for: record)
         #expect(try Data(contentsOf: imageURL) == Data("img".utf8))
     }
 
@@ -43,10 +43,10 @@ struct LocalStoreTests {
         let pruned = uploaded.prefix(5)
         for r in pruned {
             #expect(!ids.contains(r.id))
-            #expect(!FileManager.default.fileExists(atPath: await store.imageURL(for: r).path))
-            #expect(!FileManager.default.fileExists(atPath: await store.thumbURL(for: r).path))
+            #expect(!FileManager.default.fileExists(atPath: store.imageURL(for: r).path))
+            #expect(!FileManager.default.fileExists(atPath: store.thumbURL(for: r).path))
         }
-        #expect(FileManager.default.fileExists(atPath: await store.imageURL(for: queued).path))
+        #expect(FileManager.default.fileExists(atPath: store.imageURL(for: queued).path))
     }
 
     @Test func findsByPixelHash() async throws {

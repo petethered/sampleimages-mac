@@ -14,12 +14,4 @@ struct TokenStoreTests {
         store.delete()
         #expect(store.read() == nil)
     }
-
-    @Test func memoryStoreRoundTrip() throws {
-        let store = MemoryTokenStore()
-        try store.write("t")
-        #expect(store.read() == "t")
-        store.delete()
-        #expect(store.read() == nil)
-    }
 }

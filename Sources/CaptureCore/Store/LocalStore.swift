@@ -54,8 +54,8 @@ public actor LocalStore {
         return all[i]
     }
 
-    public func imageURL(for record: CaptureRecord) -> URL { root.appending(path: "images/\(record.imageFile)") }
-    public func thumbURL(for record: CaptureRecord) -> URL { root.appending(path: "thumbs/\(record.thumbFile)") }
+    nonisolated public func imageURL(for record: CaptureRecord) -> URL { root.appending(path: "images/\(record.imageFile)") }
+    nonisolated public func thumbURL(for record: CaptureRecord) -> URL { root.appending(path: "thumbs/\(record.thumbFile)") }
 
     private func prune() {
         var kept: [CaptureRecord] = []

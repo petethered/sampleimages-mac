@@ -17,12 +17,17 @@ final class AppModel {
     let settings: AppSettings
     let engine: CaptureEngine
     /// Nil when signed out.
-    private(set) var account: Account?
+    private(set) var account: Account? {
+        didSet { engine.signedIn = account != nil }
+    }
     private(set) var signInError: String?
     private(set) var signingIn = false
     private(set) var screenshotSettings = ScreenshotSettings.current()
     private(set) var folderWatching = false
+    /// Shown in Settings next to the shortcut recorder.
     private(set) var shortcutMessage: String?
+    /// Shown in the menu when the saved shortcut couldn't be registered at launch.
+    private(set) var shortcutUnavailable: String?
 
     @ObservationIgnored private let api: APIClient
     @ObservationIgnored private let tokens: TokenStoring
@@ -38,7 +43,7 @@ final class AppModel {
     @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "app")
 
     static let screenRecordingSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
-    static let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    static let hotkeyCaptureDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appending(path: "com.meezer.capturesampleimages/hotkey")
 
     init() {
@@ -55,7 +60,7 @@ final class AppModel {
         self.store = store
         self.queue = queue
         self.writer = writer
-        interactive = InteractiveCapture(cacheDir: Self.cacheDir)
+        interactive = InteractiveCapture(cacheDir: Self.hotkeyCaptureDir)
         engine = CaptureEngine(settings: settings, store: store, queue: queue, api: api, analyzer: VisionAnalyzer(),
                                context: ContextProvider(), writer: writer)
 
@@ -70,15 +75,16 @@ final class AppModel {
     private func start() {
         pasteboardWatcher.start()
         if let combo = settings.hotkey, !hotkey.register(combo) {
-            shortcutMessage = "\(combo.display) is taken by another app. Choose another shortcut in Settings."
+            shortcutUnavailable = Self.takenMessage(combo)
         }
+        engine.signedIn = tokens.read() != nil
         refreshFolderWatcher()
         let engine = self.engine
         Task { await engine.reload() }
         Task { [queue] in
             await queue.run { [weak self] record in
                 await engine.recordDidChange(record)
-                await self?.checkSignedOut()
+                await self?.afterRecordChange(record)
             }
         }
         if tokens.read() != nil { Task { await loadAccount() } }
@@ -88,20 +94,35 @@ final class AppModel {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refreshFolderWatcher()
-                Task { await self?.queue.kick() }
+                Task {
+                    await self?.queue.kick()
+                    await self?.refreshAccountIfStale()
+                }
             }
         }
     }
 
     // MARK: - Capture sources
 
+    private func currentFrontApp() -> FrontApp? {
+        NSWorkspace.shared.frontmostApplication.map(FrontApp.init)
+    }
+
     private func ingest(_ data: Data, source: CaptureSource, filename: String?) {
-        let front = NSWorkspace.shared.frontmostApplication.map(FrontApp.init)
+        let front = currentFrontApp()
         Task { await engine.ingest(data, source: source, frontmost: front, filename: filename) }
     }
 
+    /// Reads a file off the main thread and ingests it. `deleteAfter` is only for the app's own cache files.
+    private func ingestFile(_ url: URL, source: CaptureSource, frontmost: FrontApp?, filename: String?, deleteAfter: Bool) async {
+        let data = await Task.detached { try? Data(contentsOf: url) }.value
+        if deleteAfter { try? FileManager.default.removeItem(at: url) }
+        guard let data else { return }
+        await engine.ingest(data, source: source, frontmost: frontmost, filename: filename)
+    }
+
     private func interactiveCapture() {
-        let front = NSWorkspace.shared.frontmostApplication.map(FrontApp.init)
+        let front = currentFrontApp()
         Task {
             guard let file = await interactive.capture() else {
                 if !CGPreflightScreenCaptureAccess() {
@@ -110,10 +131,7 @@ final class AppModel {
                 }
                 return
             }
-            let data = await Task.detached { try? Data(contentsOf: file) }.value
-            try? FileManager.default.removeItem(at: file)
-            guard let data else { return }
-            await engine.ingest(data, source: .hotkey, frontmost: front, filename: nil)
+            await ingestFile(file, source: .hotkey, frontmost: front, filename: nil, deleteAfter: true)
         }
     }
 
@@ -129,21 +147,19 @@ final class AppModel {
         folderWatching = false
         guard want else { return }
         let watcher = FolderWatcher(directory: folder, since: Date()) { [weak self] url in
-            Task { @MainActor in self?.folderFile(url) }
+            Task { @MainActor in self?.ingestFolderFile(url) }
         }
-        watcher.start()
+        // If the folder can't be opened (e.g. an unmounted drive), the 60 s refresh tries again.
+        guard watcher.start() else { return }
         folderWatcher = watcher
         watchedFolder = folder
         folderWatching = true
     }
 
-    private func folderFile(_ url: URL) {
+    private func ingestFolderFile(_ url: URL) {
         guard !settings.paused else { return }
-        let front = NSWorkspace.shared.frontmostApplication.map(FrontApp.init)
-        Task {
-            guard let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value else { return }
-            await engine.ingest(data, source: .folder, frontmost: front, filename: url.lastPathComponent)
-        }
+        let front = currentFrontApp()
+        Task { await ingestFile(url, source: .folder, frontmost: front, filename: url.lastPathComponent, deleteAfter: false) }
     }
 
     // MARK: - Account
@@ -156,11 +172,11 @@ final class AppModel {
         signingIn = true
         signInError = nil
         defer { signingIn = false }
+        let email = email.trimmingCharacters(in: .whitespaces)
         do {
-            let result = try await api.signIn(email: email.trimmingCharacters(in: .whitespaces), password: password,
-                                              deviceName: deviceName)
+            let result = try await api.signIn(email: email, password: password, deviceName: deviceName)
             try tokens.write(result.token)
-            account = Account(email: email.trimmingCharacters(in: .whitespaces), verified: result.emailVerified)
+            account = Account(email: email, verified: result.emailVerified)
             await queue.resumeAfterSignIn()
             await loadAccount()
         } catch let error as APIError {
@@ -188,12 +204,30 @@ final class AppModel {
         }
     }
 
-    /// A 401 means the token was revoked (e.g. signed out on the web).
-    private func checkSignedOut() async {
-        if await queue.signedOut, account != nil || tokens.read() != nil {
+    private func afterRecordChange(_ record: CaptureRecord) async {
+        await signOutIfTokenRevoked()
+        if record.status == .uploaded { await refreshAccountIfStale() }
+    }
+
+    /// A 401 from the queue usually means the token was revoked (signed out on the web). It can
+    /// also be a request that left before a fresh sign-in, so ask the server before deleting anything.
+    private func signOutIfTokenRevoked() async {
+        guard await queue.signedOut, tokens.read() != nil else { return }
+        do {
+            _ = try await api.me()
+            await queue.resumeAfterSignIn()
+        } catch APIError.unauthorized {
             signOut()
             engine.announce("Signed out. Sign in again to upload.")
+        } catch {
+            // Offline: leave it; the next kick or sign-in sorts it out.
         }
+    }
+
+    /// After an offline launch, or while waiting on verification, the account details are stale.
+    private func refreshAccountIfStale() async {
+        guard let account, account.email.isEmpty || !account.verified else { return }
+        await loadAccount()
     }
 
     static func signInMessage(_ error: APIError) -> String {
@@ -232,10 +266,15 @@ final class AppModel {
         if hotkey.register(combo) {
             settings.hotkey = combo
             shortcutMessage = nil
+            shortcutUnavailable = nil
         } else {
-            shortcutMessage = "That shortcut is taken. Try another."
+            shortcutMessage = Self.takenMessage(combo)
             if let old { hotkey.register(old) }
         }
+    }
+
+    static func takenMessage(_ combo: KeyCombo) -> String {
+        "\(combo.display) is taken by another app. Choose another shortcut in Settings."
     }
 
     /// Stops the shortcut firing while the recorder listens for a new one.
@@ -243,7 +282,13 @@ final class AppModel {
     func resumeHotkey() { if let combo = settings.hotkey { hotkey.register(combo) } }
 
     func thumbURL(_ r: CaptureRecord) -> URL {
-        LocalStore.defaultRoot.appending(path: "thumbs/\(r.thumbFile)")
+        store.thumbURL(for: r)
+    }
+
+    /// The name of an installed app, for the excluded-apps list.
+    func appName(_ bundleID: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
     }
 
     // MARK: - Launch at login
@@ -269,9 +314,13 @@ final class AppModel {
     var menuBarSymbol: String {
         if settings.paused { return "pause.circle" }
         let records = engine.records
-        if account == nil || records.contains(where: { if case .failed = $0.status { true } else { false } }) {
-            return "exclamationmark.triangle"
+        let needsAttention = records.contains {
+            switch $0.status {
+            case .failed, .held: true
+            default: false
+            }
         }
+        if account == nil || needsAttention { return "exclamationmark.triangle" }
         if records.contains(where: { $0.status == .uploading || $0.status == .queued }) { return "arrow.up.circle" }
         return "camera.viewfinder"
     }
