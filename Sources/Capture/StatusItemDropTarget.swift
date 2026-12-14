@@ -1,6 +1,7 @@
 import AppKit
 import CaptureCore
 import os
+import SwiftUI
 
 /// Makes the menu-bar icon take dropped images. SwiftUI's `MenuBarExtra` has no drop API,
 /// so this finds the icon's `NSStatusBarButton` (in this app's `NSStatusBarWindow`) and lays
@@ -47,8 +48,10 @@ enum StatusItemDropTarget {
 }
 
 /// Transparent, click-through view that accepts drags carrying something DropReader can use.
+/// Over the status button it also highlights the icon and opens the menu on a held drag;
+/// over the open menu (MenuDropTarget) it only takes the drop.
 /// Logs only that a drag arrived or dropped, never what it carried.
-private final class DropCatcher: NSView {
+final class DropCatcher: NSView {
     private var log: Logger { dropLog }
     let onDrop: @MainActor (NSPasteboard) -> Void
 
@@ -63,11 +66,13 @@ private final class DropCatcher: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private var button: NSStatusBarButton? { superview as? NSStatusBarButton }
+    /// Where this catcher sits, for the log.
+    private var place: String { button == nil ? "open menu" : "menu-bar icon" }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let usable = DropReader.mightAccept(sender.draggingPasteboard)
         accepted = usable ? Self.operation(allowedBy: sender.draggingSourceOperationMask) : []
-        log.notice("drag entered the menu-bar icon (usable: \(usable, privacy: .public), source allows: \(sender.draggingSourceOperationMask.rawValue, privacy: .public))")
+        log.notice("drag entered the \(self.place, privacy: .public) (usable: \(usable, privacy: .public), source allows: \(sender.draggingSourceOperationMask.rawValue, privacy: .public))")
         if !accepted.isEmpty {
             button?.highlight(true)
             springOpen()
@@ -99,7 +104,7 @@ private final class DropCatcher: NSView {
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { accepted }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        log.notice("drop about to happen on the menu-bar icon")
+        log.notice("drop about to happen on the \(self.place, privacy: .public)")
         return !accepted.isEmpty
     }
 
@@ -113,7 +118,7 @@ private final class DropCatcher: NSView {
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        log.notice("drag left the menu-bar icon")
+        log.notice("drag left the \(self.place, privacy: .public)")
         springTask?.cancel()
         accepted = []
         button?.highlight(false)
@@ -128,9 +133,18 @@ private final class DropCatcher: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         button?.highlight(false)
-        log.notice("drop on the menu-bar icon")
+        log.notice("drop on the \(self.place, privacy: .public)")
         springTask?.cancel()
         onDrop(sender.draggingPasteboard)
         return true
     }
+}
+
+/// The open menu's drop target: the same AppKit catcher, laid over the whole menu. SwiftUI's
+/// `.onDrop` on the MenuBarExtra window didn't receive drags from a Dock stack (seen live).
+struct MenuDropTarget: NSViewRepresentable {
+    let onDrop: @MainActor (NSPasteboard) -> Void
+
+    func makeNSView(context: Context) -> DropCatcher { DropCatcher(frame: .zero, onDrop: onDrop) }
+    func updateNSView(_ view: DropCatcher, context: Context) {}
 }
