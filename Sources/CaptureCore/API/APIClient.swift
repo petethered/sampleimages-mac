@@ -7,6 +7,12 @@ public protocol CaptureAPI: Sendable {
     func capture(_ publicId: String) async throws -> RemoteCapture
     func setShared(_ publicId: String, _ shared: Bool) async throws -> RemoteCapture
     func me() async throws -> (email: String, emailVerified: Bool)
+    /// A subscribe-only Ably token for the account's channel.
+    func realtimeToken() async throws -> RealtimeToken
+    /// The account's newest captures, from any device.
+    func recentCaptures(limit: Int) async throws -> [RemoteCapture]
+    /// The bytes behind a signed image link (no Authorization: the link carries its own token).
+    func download(_ url: URL) async throws -> Data
 }
 
 /// The success envelope: `{meta, data, pagination?}`. Only `data` matters here.
@@ -66,6 +72,33 @@ public final class APIClient: CaptureAPI {
         struct Me: Decodable { let email: String; let emailVerified: Bool }
         let me: Me = try await send(request("GET", "/api/me", auth: true))
         return (me.email, me.emailVerified)
+    }
+
+    public func realtimeToken() async throws -> RealtimeToken {
+        var r = request("GET", "/api/realtime/token", auth: true)
+        r.url = r.url.map { url in
+            var c = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            c.queryItems = [URLQueryItem(name: "client", value: "mac")]
+            return c.url!
+        }
+        return try await send(r)
+    }
+
+    public func recentCaptures(limit: Int) async throws -> [RemoteCapture] {
+        var r = request("GET", "/api/captures", auth: true)
+        r.url = r.url.map { url in
+            var c = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            c.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+            return c.url!
+        }
+        return try await send(r)
+    }
+
+    public func download(_ url: URL) async throws -> Data {
+        var r = URLRequest(url: url, timeoutInterval: Self.uploadTimeout)
+        r.httpMethod = "GET"
+        let (data, _) = try await perform(r)
+        return data
     }
 
     // MARK: - Plumbing

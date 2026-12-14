@@ -164,6 +164,17 @@ final class FakeAPI: CaptureAPI, @unchecked Sendable {
     }
 
     func me() async throws -> (email: String, emailVerified: Bool) { ("test@example.com", true) }
+
+    let recent = Locked<[RemoteCapture]>([])
+    let downloads = Locked<[String: Data]>([:])
+    let downloaded = Locked<[URL]>([])
+    func realtimeToken() async throws -> RealtimeToken { throw APIError.unauthorized }
+    func recentCaptures(limit: Int) async throws -> [RemoteCapture] { Array(recent.get().prefix(limit)) }
+    func download(_ url: URL) async throws -> Data {
+        downloaded.mutate { $0.append(url) }
+        guard let data = downloads.get()[url.absoluteString] else { throw APIError.rejected(status: 404, message: "gone") }
+        return data
+    }
 }
 
 extension RemoteCapture {
