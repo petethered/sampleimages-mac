@@ -10,8 +10,7 @@ struct CaptureApp: App {
         MenuBarExtra {
             MenuView(model: model)
         } label: {
-            Image(systemName: model.menuBarSymbol)
-                .onChange(of: model.engine.hudMessageID) { hud.show(model.engine.hudMessage) }
+            MenuBarLabel(model: model, hud: hud)
         }
         .menuBarExtraStyle(.window)
 
@@ -19,5 +18,21 @@ struct CaptureApp: App {
             SettingsView(model: model)
         }
         .windowResizability(.contentSize)
+    }
+}
+
+/// The menu-bar icon. It's the one view alive from launch, so it also carries the
+/// development hook `-openSettingsOnLaunch YES` (used to screenshot the settings window).
+private struct MenuBarLabel: View {
+    let model: AppModel
+    let hud: HUDController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: model.menuBarSymbol)
+            .onChange(of: model.engine.hudMessageID) { hud.show(model.engine.hudMessage) }
+            .task {
+                if UserDefaults.standard.bool(forKey: "openSettingsOnLaunch") { openWindow(id: "settings") }
+            }
     }
 }

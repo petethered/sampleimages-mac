@@ -15,7 +15,7 @@ struct ShortcutRecorder: View {
             Button(recording ? "Press the new shortcut…" : (current?.display ?? "Not set")) {
                 recording ? stop(nil, cancelled: true) : start()
             }
-            .frame(minWidth: 180)
+            .frame(minWidth: 110)
             if current != nil, !recording {
                 Button("Clear") { onFinish(nil) }
             }

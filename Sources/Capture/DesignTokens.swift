@@ -36,7 +36,15 @@ enum DesignTokens {
     static let listMaxHeight: CGFloat = 300
     static let iconButton = CGSize(width: 26, height: 26)
 
+    // Settings window (direction S3, "Refined tabs", chosen 2026-12-14)
+    static let settingsWidth: CGFloat = 500
+    static let settingsLabelWidth: CGFloat = 132
+    static let settingsTab = CGSize(width: 70, height: 50)
+    static let avatar: CGFloat = 44
+
     // Type
+    static let settingsHeader = Font.system(size: 15, weight: .semibold)
+    static let settingsBody = Font.system(size: 13)
     static let title = Font.system(size: 13, weight: .semibold)
     static let body = Font.system(size: 12)
     static let bodyStrong = Font.system(size: 12, weight: .semibold)

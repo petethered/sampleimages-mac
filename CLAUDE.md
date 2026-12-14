@@ -46,6 +46,8 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **Layout:** the newest capture is shown large, with Copy for AI paste as the one accent button. Earlier captures are compact rows with icon actions.
 - **Tokens:** colour, spacing, radii and type live in `Sources/Capture/DesignTokens.swift`. Use them, not literal values.
 - **Accent:** `#D9542B` is the only accent. Status colours adapt to dark mode.
+- **Settings window:** direction S3, "Refined tabs" (picked 2026-12-14 on the same canvas): an icon-over-label tab bar, then right-aligned labels and native controls, with the account header (initial in the accent, status dot) as the signature. `SettingsView.swift`; the selected tab is remembered (`settingsTab`).
+- **Screenshotting the settings window:** computer use can't find the app (it isn't indexed), so launch it with `open -a /Applications/Capture.app --args -openSettingsOnLaunch YES` (optionally `defaults write com.meezer.capturesampleimages settingsTab capture` first) and capture with `screencapture -l <window id>`.
 
 ## Facts found the hard way
 

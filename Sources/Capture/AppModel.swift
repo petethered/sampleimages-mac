@@ -41,6 +41,8 @@ final class AppModel {
     @ObservationIgnored private let writer: ClipboardWriter
     @ObservationIgnored private var timers: [Timer] = []
     /// The live-updates listener, while signed in.
+    /// Whether the live-updates listener is running (shown in Settings).
+    private(set) var liveUpdatesOn = false
     @ObservationIgnored private var realtime: Task<Void, Never>?
     @ObservationIgnored private var realtimeID: UUID?
     @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "app")
@@ -199,6 +201,7 @@ final class AppModel {
         realtime?.cancel()
         realtime = nil
         realtimeID = nil
+        liveUpdatesOn = false
     }
 
     /// Listens for changes made elsewhere (another Mac, the web) until signed out. The client
@@ -210,6 +213,7 @@ final class AppModel {
         let engine = self.engine
         let id = UUID()
         realtimeID = id
+        liveUpdatesOn = true
         realtime = Task { [weak self] in
             await client.run(onEvent: { event in await engine.apply(event) },
                              onConnect: { _ in await engine.catchUp() })
@@ -218,6 +222,7 @@ final class AppModel {
             if self?.realtimeID == id {
                 self?.realtime = nil
                 self?.realtimeID = nil
+                self?.liveUpdatesOn = false
             }
         }
     }
