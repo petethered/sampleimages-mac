@@ -56,6 +56,13 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **A `ScrollView` inside a `MenuBarExtra` window has no natural height.** Give it an explicit one, or the list collapses to nothing.
 - **Finder puts a copied file's icon on the pasteboard as TIFF.** That's why a copy that includes a file URL is judged by the file.
 
+## Live updates (Ably)
+
+- `RealtimeClient` (CaptureCore/Realtime) listens on the account's Ably channel over SSE with `URLSession` bytes, no Ably SDK. `AppModel.startRealtime()` runs it while signed in; it reconnects by itself and calls `engine.catchUp()` on every (re)connect.
+- `CaptureEngine.apply` turns events into store changes: a capture made elsewhere is downloaded and stored with `source: .remote` (shown as "· other Mac"); deletes remove the record and its files from the app's store, never anything in the screenshot folder.
+- **Own uploads echo back.** The server's `capture.created` for this Mac's own upload can arrive before the upload's response. The engine waits 3 s, then skips it if the publicId is known or the pixels are already in the store, and a finished upload drops any `.remote` copy of the same capture.
+- `URLSessionSSETransport` splits bytes on newlines itself: `AsyncLineSequence` drops the blank lines that end SSE messages.
+
 ## Permissions
 
 - **Screen Recording:** needed for Control-Shift-4, and for window titles in the context. Without it, titles are blank. macOS asks the first time `screencapture -i` runs.

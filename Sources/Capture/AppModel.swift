@@ -40,6 +40,8 @@ final class AppModel {
     @ObservationIgnored private let interactive: InteractiveCapture
     @ObservationIgnored private let writer: ClipboardWriter
     @ObservationIgnored private var timers: [Timer] = []
+    /// The live-updates listener, while signed in.
+    @ObservationIgnored private var realtime: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "app")
 
     static let screenRecordingSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
@@ -87,7 +89,10 @@ final class AppModel {
                 await self?.afterRecordChange(record)
             }
         }
-        if tokens.read() != nil { Task { await loadAccount() } }
+        if tokens.read() != nil {
+            Task { await loadAccount() }
+            startRealtime()
+        }
         timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshFolderWatcher() }
         })
@@ -179,6 +184,7 @@ final class AppModel {
             account = Account(email: email, verified: result.emailVerified)
             await queue.resumeAfterSignIn()
             await loadAccount()
+            startRealtime()
         } catch let error as APIError {
             signInError = Self.signInMessage(error)
         } catch {
@@ -189,6 +195,23 @@ final class AppModel {
     func signOut() {
         tokens.delete()
         account = nil
+        realtime?.cancel()
+        realtime = nil
+    }
+
+    /// Listens for changes made elsewhere (another Mac, the web) until signed out. The client
+    /// reconnects by itself, so waking from sleep needs nothing here; each (re)connect
+    /// catches up on what was missed.
+    private func startRealtime() {
+        guard realtime == nil, tokens.read() != nil else { return }
+        let client = RealtimeClient(api: api)
+        let engine = self.engine
+        realtime = Task { [weak self] in
+            await client.run(onEvent: { event in await engine.apply(event) },
+                             onConnect: { _ in await engine.catchUp() })
+            // Ended: signed out (401) or cancelled.
+            self?.realtime = nil
+        }
     }
 
     private func loadAccount() async {
