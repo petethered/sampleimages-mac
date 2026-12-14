@@ -281,6 +281,10 @@ final class AppModel {
     func pauseHotkey() { hotkey.unregister() }
     func resumeHotkey() { if let combo = settings.hotkey { hotkey.register(combo) } }
 
+    func imageURL(_ r: CaptureRecord) -> URL {
+        store.imageURL(for: r)
+    }
+
     func thumbURL(_ r: CaptureRecord) -> URL {
         store.thumbURL(for: r)
     }

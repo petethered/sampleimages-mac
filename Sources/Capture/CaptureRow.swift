@@ -1,86 +1,62 @@
 import CaptureCore
 import SwiftUI
 
-/// One capture: thumbnail (click copies the image), the three copy buttons, and its status.
+/// An earlier capture: thumbnail (copies the image), source, status and the three copy actions.
 struct CaptureRow: View {
     let model: AppModel
     let record: CaptureRecord
-    @State private var copiedFlash = false
+    @State private var copied: CopyTarget?
+    @State private var hovering = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Button {
-                Task { await model.engine.copyImage(record.id) }
-                copiedFlash = true
-                Task { try? await Task.sleep(for: .seconds(1)); copiedFlash = false }
-            } label: {
-                thumbnail
+        let ready = record.status == .uploaded
+        HStack(spacing: DesignTokens.space10) {
+            CaptureImage(url: model.thumbURL(record), copied: copied == .image) {
+                flash(.image, in: $copied) { await model.engine.copyImage(record.id) }
             }
-            .buttonStyle(.plain)
-            .help("Copy the image")
+            .frame(width: DesignTokens.rowThumb.width, height: DesignTokens.rowThumb.height)
+            .clipShape(.rect(cornerRadius: DesignTokens.radiusSmall))
+            .overlay(RoundedRectangle(cornerRadius: DesignTokens.radiusSmall).strokeBorder(DesignTokens.hairline))
 
-            VStack(alignment: .leading, spacing: 4) {
-                let ready = record.status == .uploaded
-                Button("Copy URL") { Task { await model.engine.copyURL(record.id) } }.disabled(!ready)
-                Button("Copy share URL") { Task { await model.engine.copyShareURL(record.id) } }.disabled(!ready)
-                Button("Copy for AI paste") { Task { await model.engine.copyAIPaste(record.id) } }.disabled(!ready)
-                statusLine
-                reason
+            VStack(alignment: .leading, spacing: DesignTokens.space2) {
+                let source = record.sourceLine
+                (Text(source.app).fontWeight(.semibold) + Text(source.window.map { " \($0)" } ?? "").foregroundColor(.secondary))
+                    .font(DesignTokens.body)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                HStack(spacing: DesignTokens.space4) {
+                    Text(record.createdAt, format: .relative(presentation: .named)).foregroundStyle(.secondary)
+                    Text("·").foregroundStyle(.tertiary)
+                    if let reason = record.failureReason {
+                        Text(reason).foregroundStyle(DesignTokens.problem).lineLimit(1)
+                        if case .failed = record.status {
+                            Button("Retry") { model.retry(record.id) }.buttonStyle(.link)
+                        }
+                    } else {
+                        StatusText(record: record, signedIn: model.account != nil).labelStyle(.titleOnly)
+                    }
+                }
+                .font(DesignTokens.meta)
             }
-            .controlSize(.small)
             Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
 
-    private var thumbnail: some View {
-        ZStack {
-            if let image = NSImage(contentsOf: model.thumbURL(record)) {
-                Image(nsImage: image).resizable().scaledToFill()
-            } else {
-                Color.secondary.opacity(0.15)
+            HStack(spacing: 0) {
+                IconButton(symbol: "sparkles", label: "Copy for AI paste", done: copied == .aiPaste) {
+                    flash(.aiPaste, in: $copied) { await model.engine.copyAIPaste(record.id) }
+                }
+                IconButton(symbol: "link", label: "Copy URL", done: copied == .url) {
+                    flash(.url, in: $copied) { await model.engine.copyURL(record.id) }
+                }
+                IconButton(symbol: "square.and.arrow.up", label: "Copy share URL", done: copied == .share) {
+                    flash(.share, in: $copied) { await model.engine.copyShareURL(record.id) }
+                }
             }
-            if copiedFlash {
-                Text("Copied").font(.caption.bold()).padding(4).background(.thinMaterial, in: .rect(cornerRadius: 4))
-            }
+            .disabled(!ready)
+            .opacity(ready ? 1 : 0.35)
         }
-        .frame(width: 72, height: 72)
-        .clipShape(.rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
-    }
-
-    private var statusLine: some View {
-        HStack(spacing: 4) {
-            Text(record.meta.app ?? (record.kind == .screenshot ? "Screenshot" : "Clipboard"))
-            Text("·")
-            Text(record.createdAt, format: .relative(presentation: .named))
-            switch record.status {
-            case .queued where model.account == nil:
-                Image(systemName: "pause.circle").help("Waiting for you to sign in")
-            case .queued, .uploading:
-                Image(systemName: "arrow.triangle.2.circlepath").help("Uploading")
-            case .uploaded:
-                Image(systemName: "checkmark").foregroundStyle(.green).help("Uploaded")
-            case .failed:
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Button("Retry") { model.retry(record.id) }.buttonStyle(.link)
-            case .held(let message):
-                Image(systemName: "pause.circle").help(message)
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-
-    /// Why an upload failed or is waiting, under the status line.
-    @ViewBuilder var reason: some View {
-        switch record.status {
-        case .failed(let message), .held(let message):
-            Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-        default:
-            EmptyView()
-        }
+        .padding(.horizontal, DesignTokens.space14)
+        .frame(height: DesignTokens.rowHeight)
+        .background(hovering ? DesignTokens.control : .clear)
+        .onHover { hovering = $0 }
     }
 }

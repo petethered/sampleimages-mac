@@ -40,6 +40,13 @@ bin/build.sh --install           # + replace /Applications/Capture.app and launc
 - Never log the device token, OCR text, window titles or URLs. Use `os.Logger` (subsystem `com.meezer.capturesampleimages`) with `privacy: .private` for anything user-derived.
 - Never move, rename, modify or delete files in the user's screenshot folder.
 
+## Design
+
+Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https://claude.ai/artifact/5QwXU5Uhob5Bh4B2FHgqMw.
+- **Layout:** the newest capture is shown large, with Copy for AI paste as the one accent button. Earlier captures are compact rows with icon actions.
+- **Tokens:** colour, spacing, radii and type live in `Sources/Capture/DesignTokens.swift`. Use them, not literal values.
+- **Accent:** `#D9542B` is the only accent. Status colours adapt to dark mode.
+
 ## Facts found the hard way
 
 - **Screenshots are recognised by EXIF, not by process.**

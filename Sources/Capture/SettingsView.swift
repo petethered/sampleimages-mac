@@ -13,6 +13,7 @@ struct SettingsView: View {
         }
         .frame(width: 480)
         .padding(20)
+        .tint(DesignTokens.accent)
     }
 }
 
