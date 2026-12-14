@@ -204,6 +204,9 @@ public final class CaptureEngine {
         return updated ?? nil
     }
 
+    /// Shows a message in the HUD.
+    public func announce(_ message: String) { show(message) }
+
     private func show(_ message: String) {
         lastHUD = message
         hudSerial += 1

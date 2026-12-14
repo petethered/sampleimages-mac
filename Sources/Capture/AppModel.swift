@@ -1,0 +1,278 @@
+import AppKit
+import CaptureCore
+import Observation
+import ServiceManagement
+import SystemConfiguration
+import os
+
+/// Builds the app's object graph once at launch and holds the state the views show.
+@MainActor
+@Observable
+final class AppModel {
+    struct Account: Equatable {
+        var email: String
+        var verified: Bool
+    }
+
+    let settings: AppSettings
+    let engine: CaptureEngine
+    /// Nil when signed out.
+    private(set) var account: Account?
+    private(set) var signInError: String?
+    private(set) var signingIn = false
+    private(set) var screenshotSettings = ScreenshotSettings.current()
+    private(set) var folderWatching = false
+    private(set) var shortcutMessage: String?
+
+    @ObservationIgnored private let api: APIClient
+    @ObservationIgnored private let tokens: TokenStoring
+    @ObservationIgnored private let store: LocalStore
+    @ObservationIgnored private let queue: UploadQueue
+    @ObservationIgnored private var pasteboardWatcher: PasteboardWatcher!
+    @ObservationIgnored private var folderWatcher: FolderWatcher?
+    @ObservationIgnored private var watchedFolder: URL?
+    @ObservationIgnored private var hotkey: GlobalHotkey!
+    @ObservationIgnored private let interactive: InteractiveCapture
+    @ObservationIgnored private let writer: ClipboardWriter
+    @ObservationIgnored private var timers: [Timer] = []
+    @ObservationIgnored private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "app")
+
+    static let screenRecordingSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+    static let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appending(path: "com.meezer.capturesampleimages/hotkey")
+
+    init() {
+        let settings = AppSettings()
+        let tokens = KeychainTokenStore()
+        let api = APIClient(base: settings.apiBase, token: { tokens.read() })
+        let store = LocalStore()
+        let queue = UploadQueue(store: store, api: api)
+        var watcherRef: PasteboardWatcher?
+        let writer = ClipboardWriter { count in watcherRef?.ignore(changeCount: count) }
+        self.settings = settings
+        self.tokens = tokens
+        self.api = api
+        self.store = store
+        self.queue = queue
+        self.writer = writer
+        interactive = InteractiveCapture(cacheDir: Self.cacheDir)
+        engine = CaptureEngine(settings: settings, store: store, queue: queue, api: api, analyzer: VisionAnalyzer(),
+                               context: SourceContextProvider(), writer: writer, signal: ScreenshotSignal())
+
+        pasteboardWatcher = PasteboardWatcher(settings: settings) { [weak self] data, _ in
+            self?.ingest(data, source: .clipboard, filename: nil)
+        }
+        watcherRef = pasteboardWatcher
+        hotkey = GlobalHotkey { [weak self] in self?.interactiveCapture() }
+        start()
+    }
+
+    private func start() {
+        pasteboardWatcher.start()
+        if let combo = settings.hotkey, !hotkey.register(combo) {
+            shortcutMessage = "\(combo.display) is taken by another app. Choose another shortcut in Settings."
+        }
+        refreshFolderWatcher()
+        let engine = self.engine
+        Task { await engine.reload() }
+        Task { [queue] in
+            await queue.run { [weak self] record in
+                await engine.queueChanged(record)
+                await self?.checkSignedOut()
+            }
+        }
+        if tokens.read() != nil { Task { await loadAccount() } }
+        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshFolderWatcher() }
+        })
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshFolderWatcher()
+                Task { await self?.queue.kick() }
+            }
+        }
+    }
+
+    // MARK: - Capture sources
+
+    private func ingest(_ data: Data, source: CaptureSource, filename: String?) {
+        let front = NSWorkspace.shared.frontmostApplication.map(FrontApp.init)
+        Task { await engine.ingest(data, source: source, frontmost: front, filename: filename) }
+    }
+
+    private func interactiveCapture() {
+        let front = NSWorkspace.shared.frontmostApplication.map(FrontApp.init)
+        Task {
+            guard let file = await interactive.capture() else {
+                if !CGPreflightScreenCaptureAccess() {
+                    engine.announce("Allow Capture in System Settings → Privacy & Security → Screen Recording")
+                    NSWorkspace.shared.open(Self.screenRecordingSettings)
+                }
+                return
+            }
+            let data = await Task.detached { try? Data(contentsOf: file) }.value
+            try? FileManager.default.removeItem(at: file)
+            guard let data else { return }
+            await engine.ingest(data, source: .hotkey, frontmost: front, filename: nil)
+        }
+    }
+
+    /// Starts, stops or moves the folder watcher to match the settings.
+    func refreshFolderWatcher() {
+        screenshotSettings = ScreenshotSettings.current()
+        let want = shouldWatch(settings.folderWatch, screenshotSettings)
+        let folder = screenshotSettings.location
+        if want, folderWatcher != nil, watchedFolder == folder { return }
+        folderWatcher?.stop()
+        folderWatcher = nil
+        watchedFolder = nil
+        folderWatching = false
+        guard want else { return }
+        let watcher = FolderWatcher(directory: folder, since: Date()) { [weak self] url in
+            Task { @MainActor in self?.folderFile(url) }
+        }
+        watcher.start()
+        folderWatcher = watcher
+        watchedFolder = folder
+        folderWatching = true
+    }
+
+    private func folderFile(_ url: URL) {
+        guard !settings.paused else { return }
+        let front = NSWorkspace.shared.frontmostApplication.map(FrontApp.init)
+        Task {
+            guard let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value else { return }
+            await engine.ingest(data, source: .folder, frontmost: front, filename: url.lastPathComponent)
+        }
+    }
+
+    // MARK: - Account
+
+    var deviceName: String {
+        (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
+    }
+
+    func signIn(email: String, password: String, deviceName: String) async {
+        signingIn = true
+        signInError = nil
+        defer { signingIn = false }
+        do {
+            let result = try await api.signIn(email: email.trimmingCharacters(in: .whitespaces), password: password,
+                                              deviceName: deviceName)
+            try tokens.write(result.token)
+            account = Account(email: email.trimmingCharacters(in: .whitespaces), verified: result.emailVerified)
+            await queue.resume()
+            await loadAccount()
+        } catch let error as APIError {
+            signInError = Self.signInMessage(error)
+        } catch {
+            signInError = "Couldn't save the sign-in to the Keychain."
+        }
+    }
+
+    func signOut() {
+        tokens.delete()
+        account = nil
+    }
+
+    private func loadAccount() async {
+        do {
+            let me = try await api.me()
+            account = Account(email: me.email, verified: me.emailVerified)
+            if me.emailVerified { await queue.kick() }
+        } catch APIError.unauthorized {
+            signOut()
+        } catch {
+            // Offline: keep whatever we knew; uploads retry on their own.
+            if account == nil, tokens.read() != nil { account = Account(email: "", verified: true) }
+        }
+    }
+
+    /// A 401 means the token was revoked (e.g. signed out on the web).
+    private func checkSignedOut() async {
+        if await queue.signedOut, account != nil || tokens.read() != nil {
+            signOut()
+            engine.announce("Signed out. Sign in again to upload.")
+        }
+    }
+
+    static func signInMessage(_ error: APIError) -> String {
+        switch error {
+        case .invalidLogin: "That email and password don't match an account."
+        case .rateLimited: "Too many sign-in attempts. Wait 15 minutes and try again."
+        case .network: "Can't reach api.sampleimages.com. Check your connection."
+        default: "Sign-in failed. Try again in a minute."
+        }
+    }
+
+    // MARK: - Actions from the views
+
+    func retry(_ id: UUID) {
+        Task { await queue.retry(id) }
+    }
+
+    func togglePause() {
+        settings.paused.toggle()
+    }
+
+    func setFolderWatch(_ mode: FolderWatchMode) {
+        settings.folderWatch = mode
+        refreshFolderWatcher()
+    }
+
+    /// Applies a new shortcut; keeps the old one if the system refuses it.
+    func setHotkey(_ combo: KeyCombo?) {
+        let old = settings.hotkey
+        guard let combo else {
+            hotkey.unregister()
+            settings.hotkey = nil
+            shortcutMessage = nil
+            return
+        }
+        if hotkey.register(combo) {
+            settings.hotkey = combo
+            shortcutMessage = nil
+        } else {
+            shortcutMessage = "That shortcut is taken. Try another."
+            if let old { hotkey.register(old) }
+        }
+    }
+
+    /// Stops the shortcut firing while the recorder listens for a new one.
+    func pauseHotkey() { hotkey.unregister() }
+    func resumeHotkey() { if let combo = settings.hotkey { hotkey.register(combo) } }
+
+    func thumbURL(_ r: CaptureRecord) -> URL {
+        LocalStore.defaultRoot.appending(path: "thumbs/\(r.thumbFile)")
+    }
+
+    // MARK: - Launch at login
+
+    var launchAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            do {
+                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                log.error("launch at login: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    // MARK: - State for the views
+
+    var heldMessage: String? {
+        for r in engine.records { if case .held(let m) = r.status { return m } }
+        return nil
+    }
+
+    var menuBarSymbol: String {
+        if settings.paused { return "pause.circle" }
+        let records = engine.records
+        if account == nil || records.contains(where: { if case .failed = $0.status { true } else { false } }) {
+            return "exclamationmark.triangle"
+        }
+        if records.contains(where: { $0.status == .uploading || $0.status == .queued }) { return "arrow.up.circle" }
+        return "camera.viewfinder"
+    }
+}

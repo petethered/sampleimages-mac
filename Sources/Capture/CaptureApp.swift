@@ -3,16 +3,21 @@ import SwiftUI
 
 @main
 struct CaptureApp: App {
+    @State private var model = AppModel()
+    @State private var hud = HUDController()
+
     var body: some Scene {
-        MenuBarExtra("Capture", systemImage: "camera.viewfinder") {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Capture")
-                    .font(.headline)
-                Button("Quit Capture") { NSApplication.shared.terminate(nil) }
-            }
-            .padding()
-            .frame(width: 380)
+        MenuBarExtra {
+            MenuView(model: model)
+        } label: {
+            Image(systemName: model.menuBarSymbol)
+                .onChange(of: model.engine.hudSerial) { hud.show(model.engine.lastHUD) }
         }
         .menuBarExtraStyle(.window)
+
+        Window("Capture Settings", id: "settings") {
+            SettingsView(model: model)
+        }
+        .windowResizability(.contentSize)
     }
 }
