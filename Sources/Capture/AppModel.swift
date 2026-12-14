@@ -121,6 +121,20 @@ final class AppModel {
         Task { await engine.ingest(data, source: source, frontmost: front, filename: filename) }
     }
 
+    /// Images dropped on the menu-bar icon or the open menu. The pasteboard is read now,
+    /// while the drag's data is still there; promises and downloads finish in the background.
+    func handleDrop(_ pasteboard: NSPasteboard) {
+        let (items, skipped) = DropReader.items(from: pasteboard)
+        let promises = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
+        let front = currentFrontApp()
+        let engine = self.engine
+        Task {
+            let loaded = await DropLoader.load(items, promises: promises, fetcher: RemoteImageFetcher())
+            await engine.ingestDropped(loaded.images, skipped: skipped + loaded.skipped,
+                                       failedDownloads: loaded.failedDownloads, frontmost: front)
+        }
+    }
+
     /// Reads a file off the main thread and ingests it. `deleteAfter` is only for the app's own cache files.
     private func ingestFile(_ url: URL, source: CaptureSource, frontmost: FrontApp?, filename: String?, deleteAfter: Bool) async {
         let data = await Task.detached { try? Data(contentsOf: url) }.value

@@ -21,8 +21,8 @@ struct CaptureApp: App {
     }
 }
 
-/// The menu-bar icon. It's the one view alive from launch, so it also carries the
-/// development hook `-openSettingsOnLaunch YES` (used to screenshot the settings window).
+/// The menu-bar icon. It's the one view alive from launch, so it installs the drop target
+/// over the icon and carries the development hook `-openSettingsOnLaunch YES` (used to screenshot the settings window).
 private struct MenuBarLabel: View {
     let model: AppModel
     let hud: HUDController
@@ -32,6 +32,7 @@ private struct MenuBarLabel: View {
         Image(systemName: model.menuBarSymbol)
             .onChange(of: model.engine.hudMessageID) { hud.show(model.engine.hudMessage) }
             .task {
+                StatusItemDropTarget.install { [model] pasteboard in model.handleDrop(pasteboard) }
                 if UserDefaults.standard.bool(forKey: "openSettingsOnLaunch") { openWindow(id: "settings") }
             }
     }

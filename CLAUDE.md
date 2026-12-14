@@ -65,6 +65,23 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **Own uploads echo back.** The server's `capture.created` for this Mac's own upload can arrive before the upload's response. The engine waits 3 s, then skips it if the publicId is known or the pixels are already in the store, and a finished upload drops any `.remote` copy of the same capture.
 - `URLSessionSSETransport` splits bytes on newlines itself: `AsyncLineSequence` drops the blank lines that end SSE messages.
 
+## Drag and drop
+
+- **The menu-bar icon:** `MenuBarExtra` has no drop API. `StatusItemDropTarget` finds this app's `NSStatusBarButton` (in its `NSStatusBarWindow`) and lays a transparent `DropCatcher` over it.
+  - The catcher returns nil from `hitTest`, so clicks still open the menu; drags are routed by registered types.
+  - It logs only "drag entered" and "drop" at notice level (category `drop`), never the content, so a drag test can be confirmed with `log show --predicate 'subsystem == "com.meezer.capturesampleimages" AND category == "drop"'`.
+- **The open menu** takes drops too (`MenuView.onDrop`), reading the drag pasteboard.
+- **What a drop gives** (`DropReader`, for each pasteboard item, the first that applies):
+  1. image files (read, never changed)
+  2. image data, with the browser's address as its source
+  3. a file promise (Chrome), received into a temp folder that is deleted afterwards
+  4. an inline `data:` image
+  5. an http(s) address, which `RemoteImageFetcher` downloads under the API's rules: public IPs only, default ports, at most 3 checked redirects, 10 s, 25 MB, image bytes, no cookies
+- **What happens next:**
+  - The engine (`ingestDropped`) stores each image as source `.dropped`, keeping a browser image's address as the `url` context.
+  - Once all have uploaded within 60 s, it copies their links, one per line, with one clipboard write.
+- **Logging:** `.info` lines aren't kept by the unified log. Use `.notice` for anything a live test needs to read back.
+
 ## Permissions
 
 - **Screen Recording:** needed for Control-Shift-4, and for window titles in the context. Without it, titles are blank. macOS asks the first time `screencapture -i` runs.

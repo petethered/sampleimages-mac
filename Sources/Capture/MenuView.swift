@@ -56,6 +56,12 @@ struct MenuView: View {
             footer
         }
         .frame(width: DesignTokens.menuWidth)
+        // Images dropped on the open menu upload like drops on the icon. SwiftUI hands over
+        // item providers; the drag pasteboard still holds everything DropReader reads.
+        .onDrop(of: [.fileURL, .image, .url], isTargeted: nil) { _ in
+            model.handleDrop(NSPasteboard(name: .drag))
+            return true
+        }
         .animation(.snappy, value: results.first?.id)
         .tint(DesignTokens.accent)
     }
