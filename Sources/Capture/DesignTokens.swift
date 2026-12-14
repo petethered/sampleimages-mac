@@ -40,6 +40,8 @@ enum DesignTokens {
     static let settingsWidth: CGFloat = 500
     static let settingsLabelWidth: CGFloat = 132
     static let settingsTab = CGSize(width: 70, height: 50)
+    /// Fits the tallest pane (Capture, with five ignored apps), so switching tabs never resizes the window.
+    static let settingsPaneHeight: CGFloat = 340
     static let avatar: CGFloat = 44
 
     // Type

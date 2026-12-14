@@ -23,7 +23,10 @@ struct SettingsView: View {
             .padding(.horizontal, 28)
             .padding(.top, 22)
             .padding(.bottom, 24)
+            // One height for every pane: a window that resized per tab kept its bottom edge,
+            // so the title and tab bar jumped and the cursor landed on another tab.
             .frame(width: DesignTokens.settingsWidth, alignment: .top)
+            .frame(minHeight: DesignTokens.settingsPaneHeight, alignment: .top)
         }
         .tint(DesignTokens.accent)
         .navigationTitle(tab.title)
