@@ -53,6 +53,7 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **Accent:** `#D9542B` is the only accent. Status colours adapt to dark mode.
 - **The menu-bar icon** opens the menu on a left or a right click (`StatusItemDropTarget` turns a right click on the button into a click).
 - **Settings window:** direction S3, "Refined tabs" (picked 2026-12-14 on the same canvas): an icon-over-label tab bar, then right-aligned labels and native controls, with the account header (initial in the accent, status dot) as the signature. `SettingsView.swift`; the selected tab is remembered (`settingsTab`).
+- **Screenshotting the menu:** `open -a /Applications/Capture.app --args -openMenuOnLaunch YES` opens the menu at launch; then `screencapture -l <window id>` (the menu window is owned by Capture, with no title).
 - **Screenshotting the settings window:** computer use can't find the app (it isn't indexed), so launch it with `open -a /Applications/Capture.app --args -openSettingsOnLaunch YES` (optionally `defaults write com.meezer.capturesampleimages settingsTab capture` first) and capture with `screencapture -l <window id>`.
 
 ## Facts found the hard way

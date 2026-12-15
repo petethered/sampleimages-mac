@@ -34,6 +34,11 @@ private struct MenuBarLabel: View {
             .task {
                 StatusItemDropTarget.install { [model] pasteboard in model.ingestDrop(pasteboard) }
                 if UserDefaults.standard.bool(forKey: "openSettingsOnLaunch") { openWindow(id: "settings") }
+                // Development hook for screenshots of the menu: `open -a Capture --args -openMenuOnLaunch YES`.
+                if UserDefaults.standard.bool(forKey: "openMenuOnLaunch") {
+                    try? await Task.sleep(for: .seconds(1))
+                    StatusItemDropTarget.clickIcon()
+                }
             }
     }
 }

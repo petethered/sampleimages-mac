@@ -46,6 +46,11 @@ enum StatusItemDropTarget {
         }
     }
 
+    /// Opens the menu as a click on the icon would (the `-openMenuOnLaunch YES` development hook).
+    static func clickIcon() {
+        statusButton()?.performClick(nil)
+    }
+
     private static func statusButton() -> NSStatusBarButton? {
         for window in NSApp.windows where String(describing: type(of: window)).contains("NSStatusBarWindow") {
             if let button = find(in: window.contentView) { return button }
