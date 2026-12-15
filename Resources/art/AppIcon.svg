@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Capture's app icon, direction A "Viewfinder link" (picked by Pete 2026-12-14).
+       macOS grid: an 824 body on a 1024 canvas. bin/make-art.sh renders it to AppIcon.icns. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E8683D"/>
+      <stop offset="1" stop-color="#C94820"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="52" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 390 V310 a48 48 0 0 1 48 -48 H390"/>
+    <path d="M634 262 H714 a48 48 0 0 1 48 48 V390"/>
+    <path d="M762 634 V714 a48 48 0 0 1 -48 48 H634"/>
+    <path d="M390 762 H310 a48 48 0 0 1 -48 -48 V634"/>
+    <path d="M478 546 l-38 38 a62 62 0 0 1 -88 -88 l66 -66 a62 62 0 0 1 88 0"/>
+    <path d="M546 478 l38 -38 a62 62 0 0 1 88 88 l-66 66 a62 62 0 0 1 -88 0"/>
+  </g>
+</svg>

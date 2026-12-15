@@ -8,6 +8,8 @@
 	<string>Capture</string>
 	<key>CFBundleExecutable</key>
 	<string>Capture</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.meezer.capturesampleimages</string>
 	<key>CFBundleInfoDictionaryVersion</key>

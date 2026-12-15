@@ -34,6 +34,7 @@ step "assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Capture"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # from Resources/art/AppIcon.svg via bin/make-art.sh
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" -e "s#__SPARKLE_KEY__#$SPARKLE_KEY#" Resources/Info.plist >"$APP/Contents/Info.plist"
 # Sparkle: copy the framework (keeping its symlinks), point the binary at Contents/Frameworks,
 # and drop the XPC services, which only sandboxed apps need.

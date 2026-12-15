@@ -10,6 +10,7 @@ The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple sili
   - `CaptureCoreTests` (Swift Testing).
 - `Resources/Info.plist`: bundle id `com.meezer.capturesampleimages`, `LSUIElement` (no Dock icon). `__VERSION__`/`__BUILD__` are filled in by `bin/build.sh`.
 - `Resources/Capture.entitlements`: Apple Events only (browser page addresses).
+- `Resources/art/`: the app icon (`AppIcon.svg`, direction A "Viewfinder link", picked 2026-12-14) and the dmg background (`dmg-background.svg`). `bin/make-art.sh` renders them (with `bin/render-svg.swift`, AppKit reads SVG) into `Resources/AppIcon.icns` and `Resources/dmg-background.tiff`, which are committed; rerun it after changing an SVG.
 - `Resources/sparkle-public-key.txt`: the Sparkle update key's public half, put into Info.plist by `bin/build.sh`.
 - `VERSION`: the marketing version (bump it for each release). The build number is the commit count on `main`.
 - `bin/lib.sh`: shared colored output and the SUMMARY block.
@@ -50,6 +51,7 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **Layout:** the newest capture is shown large, with Copy for AI paste as the one accent button. Earlier captures are compact rows with icon actions.
 - **Tokens:** colour, spacing, radii and type live in `Sources/Capture/DesignTokens.swift`. Use them, not literal values.
 - **Accent:** `#D9542B` is the only accent. Status colours adapt to dark mode.
+- **The menu-bar icon** opens the menu on a left or a right click (`StatusItemDropTarget` turns a right click on the button into a click).
 - **Settings window:** direction S3, "Refined tabs" (picked 2026-12-14 on the same canvas): an icon-over-label tab bar, then right-aligned labels and native controls, with the account header (initial in the accent, status dot) as the signature. `SettingsView.swift`; the selected tab is remembered (`settingsTab`).
 - **Screenshotting the settings window:** computer use can't find the app (it isn't indexed), so launch it with `open -a /Applications/Capture.app --args -openSettingsOnLaunch YES` (optionally `defaults write com.meezer.capturesampleimages settingsTab capture` first) and capture with `screencapture -l <window id>`.
 
@@ -103,7 +105,7 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 
 One command, from a clean, pushed `main`: bump `VERSION`, commit, push, then `bin/release.sh --notes "What changed"`. It:
 1. checks the branch, the tree, the notary profile, the Sparkle key, that the dmg name is new (dmgs are cached for a year, so a name is never reused), and that the build number is above the live one (Sparkle ignores anything else). If the live `latest.json` can't be read, it stops rather than assume a first release;
-2. builds; notarizes and staples the app; makes the dmg (app + Applications link); signs, notarizes and staples the dmg;
+2. builds; notarizes and staples the app; makes the dmg with `bin/make-dmg.sh` (a 660×400 window: background, app on the left, Applications on the right, the app icon as the volume icon; Finder lays it out by AppleScript, so no volume named Capture may be mounted); signs, notarizes and staples the dmg;
 3. checks Gatekeeper on the app, the dmg and a quarantined copy (all must say `source=Notarized Developer ID`);
 4. signs the dmg for Sparkle and writes `appcast.xml` (newest release only) and `latest.json` (the web download page);
 5. uploads the dmg to `capture.sampleimages.com/download/`, checks it answers with the signed length, and only then uploads the two feed files;

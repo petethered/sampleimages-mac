@@ -64,6 +64,7 @@ if "$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" -p "$KEY_TEST_FILE" >
 else rm -f "$KEY_TEST_FILE"; stop "no Sparkle key in the Keychain: restore it with  $SPARKLE_BIN/generate_keys --account $SPARKLE_ACCOUNT -f ../credentials/sparkle-private-key.txt"; fi
 rm -f "$KEY_TEST_FILE"
 
+[[ -e /Volumes/Capture ]] && stop "a volume named Capture is mounted: eject it (the dmg's window is laid out by volume name)"
 # A dmg name is never reused: browsers and Cloudflare keep dmgs for a year, so new bytes under an
 # old name would fail Sparkle's signature check for everyone who got the cached copy.
 if ssh -i "$KEY" -o BatchMode=yes "$HOST" "test -e $DEST/$DMG_NAME" 2>/dev/null; then
@@ -122,14 +123,9 @@ rm -f "$OUT/Capture.zip"
 
 # --- 4. Dmg ---------------------------------------------------------------------------------------
 STAGE=dmg
-step "making $DMG_NAME"
-STAGING=$OUT/staging
-mkdir -p "$STAGING"
-ditto build/Capture.app "$STAGING/Capture.app"
-ln -s /Applications "$STAGING/Applications"
-hdiutil create -volname Capture -srcfolder "$STAGING" -fs HFS+ -format UDZO -ov "$OUT/$DMG_NAME" >/dev/null 2>"$OUT/hdiutil.err" \
-    || { cat "$OUT/hdiutil.err"; stop "hdiutil create failed"; }
-rm -rf "$STAGING"
+step "making $DMG_NAME (bin/make-dmg.sh: the designed window)"
+DMG_OUT=$(bin/make-dmg.sh build/Capture.app "$OUT/$DMG_NAME" 2>&1)
+grep -q '^result: OK' <<<"$DMG_OUT" || { sed -n '/SUMMARY/,$p' <<<"$DMG_OUT"; stop "making the dmg failed"; }
 codesign --sign "$IDENTITY" --timestamp "$OUT/$DMG_NAME" 2>"$OUT/sign.err" || { cat "$OUT/sign.err"; stop "signing the dmg failed"; }
 ok "$DMG_NAME made and signed ($(du -h "$OUT/$DMG_NAME" | cut -f1 | tr -d ' '))"
 

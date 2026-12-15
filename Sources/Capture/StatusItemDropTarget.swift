@@ -32,6 +32,12 @@ enum StatusItemDropTarget {
                     catcher.autoresizingMask = [.width, .height]
                     button.addSubview(catcher)
                     log.notice("drop target installed on the menu-bar icon")
+                    // MenuBarExtra opens only on a left click; a right click on the icon opens it too.
+                    NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak button] event in
+                        guard let button, event.window === button.window else { return event }
+                        button.performClick(nil)
+                        return nil
+                    }
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(500))
