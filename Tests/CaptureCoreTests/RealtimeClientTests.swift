@@ -56,6 +56,7 @@ final class TokenAPI: CaptureAPI, @unchecked Sendable {
     func upload(file: Data, mime: String, filename: String, meta: CaptureMeta) async throws -> UploadResult { throw APIError.unauthorized }
     func capture(_ publicId: String) async throws -> RemoteCapture { throw APIError.unauthorized }
     func setShared(_ publicId: String, _ shared: Bool) async throws -> RemoteCapture { throw APIError.unauthorized }
+    func deleteCapture(_ publicId: String) async throws { throw APIError.unauthorized }
     func me() async throws -> (email: String, emailVerified: Bool) { ("t", true) }
     func recentCaptures(limit: Int) async throws -> [RemoteCapture] { [] }
     func download(_ url: URL) async throws -> Data { Data() }

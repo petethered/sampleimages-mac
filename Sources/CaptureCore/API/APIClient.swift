@@ -6,6 +6,8 @@ public protocol CaptureAPI: Sendable {
     func upload(file: Data, mime: String, filename: String, meta: CaptureMeta) async throws -> UploadResult
     func capture(_ publicId: String) async throws -> RemoteCapture
     func setShared(_ publicId: String, _ shared: Bool) async throws -> RemoteCapture
+    /// Deletes the capture's files and every link to it.
+    func deleteCapture(_ publicId: String) async throws
     func me() async throws -> (email: String, emailVerified: Bool)
     /// A subscribe-only Ably token for the account's channel.
     func realtimeToken() async throws -> RealtimeToken
@@ -66,6 +68,10 @@ public final class APIClient: CaptureAPI {
     public func setShared(_ publicId: String, _ shared: Bool) async throws -> RemoteCapture {
         struct Body: Encodable { let shared: Bool }
         return try await send(json("PATCH", "/api/capture/\(Self.pathSafe(publicId))", Body(shared: shared), auth: true))
+    }
+
+    public func deleteCapture(_ publicId: String) async throws {
+        _ = try await perform(request("DELETE", "/api/capture/\(Self.pathSafe(publicId))", auth: true))
     }
 
     public func me() async throws -> (email: String, emailVerified: Bool) {

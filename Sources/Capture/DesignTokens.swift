@@ -10,6 +10,8 @@ enum DesignTokens {
     static let ok = Color(light: 0x2F7A4B, dark: 0x5FBF83)
     static let busy = Color(light: 0x9A6A12, dark: 0xE0B356)
     static let problem = Color(light: 0xB2401C, dark: 0xF08A63)
+    /// Delete buttons and the delete confirmation: a true red, apart from the orange accent.
+    static let destructive = Color(light: 0xC9302C, dark: 0xFF6B61)
     static let control = Color.primary.opacity(0.06)
     static let controlHover = Color.primary.opacity(0.11)
     static let hairline = Color.primary.opacity(0.1)

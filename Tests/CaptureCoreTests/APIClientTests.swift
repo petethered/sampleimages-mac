@@ -120,6 +120,15 @@ struct APIClientTests {
         #expect(String(decoding: req.body, as: UTF8.self) == #"{"shared":true}"#)
     }
 
+    @Test func deleteCaptureSendsDelete() async throws {
+        let (session, stub) = StubURLProtocol.session(.http(status: 200, body: #"{"meta":{},"data":{"ok":true}}"#))
+        try await client(session).deleteCapture("abc")
+        let req = try #require(stub.last)
+        #expect(req.method == "DELETE")
+        #expect(req.path == "/api/capture/abc")
+        #expect(req.header("Authorization") == "Bearer t")
+    }
+
     @Test func captureFetchesOne() async throws {
         let (session, stub) = StubURLProtocol.session(.http(status: 200, body: envelope(captureJSON)))
         let capture = try await client(session).capture("7fKq2ZxN9mWb4RtY")

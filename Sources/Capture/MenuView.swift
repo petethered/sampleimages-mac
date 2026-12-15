@@ -58,6 +58,7 @@ struct MenuView: View {
         .frame(width: DesignTokens.menuWidth)
         // Images dropped on the open menu upload like drops on the icon.
         .overlay { MenuDropTarget { [model] pasteboard in model.ingestDrop(pasteboard) } }
+        .overlay { if let record = model.confirmingDelete { DeleteConfirmation(model: model, record: record) } }
         .animation(.snappy, value: results.first?.id)
         .tint(DesignTokens.accent)
     }
@@ -122,6 +123,59 @@ struct MenuView: View {
     private func openSettings() {
         openWindow(id: "settings")
         NSApp.activate()
+    }
+}
+
+/// "Delete this capture?" over the dimmed menu. An alert would close the menu-bar window,
+/// so the confirmation lives inside it.
+private struct DeleteConfirmation: View {
+    let model: AppModel
+    let record: CaptureRecord
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .contentShape(.rect)
+                .onTapGesture { model.cancelDelete() }
+            VStack(alignment: .leading, spacing: DesignTokens.space10) {
+                Text("Delete this capture?").font(DesignTokens.settingsHeader)
+                Text(record.remote == nil
+                     ? "It hasn't uploaded yet, so it's only on this Mac. It can't be undone."
+                     : "Its links stop working everywhere, and it can't be undone.")
+                    .font(DesignTokens.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.deleteFailed {
+                    Text("Couldn't reach Capture to delete it. Check your connection and try again.")
+                        .font(DesignTokens.meta)
+                        .foregroundStyle(DesignTokens.destructive)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: DesignTokens.space8) {
+                    Spacer()
+                    Button("Cancel") { model.cancelDelete() }
+                        .keyboardShortcut(.cancelAction)
+                    Button { model.confirmDelete() } label: {
+                        Text(model.deleting ? "Deleting…" : "Delete")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, DesignTokens.space14)
+                            .frame(minHeight: 26)
+                            .background(DesignTokens.destructive, in: .rect(cornerRadius: DesignTokens.radiusControl))
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.deleting)
+                }
+                .padding(.top, DesignTokens.space4)
+            }
+            .padding(DesignTokens.space14 + 4)
+            .frame(width: DesignTokens.menuWidth - 56)
+            .background(.regularMaterial, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DesignTokens.hairline))
+            .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
+        }
+        .transition(.opacity)
     }
 }
 

@@ -551,6 +551,31 @@ public final class CaptureEngine {
         }
     }
 
+    // MARK: - Deleting
+
+    /// Deletes a capture: on the server first (if it was uploaded), then from this Mac's store.
+    /// A capture already gone on the server still goes here. If the server can't be reached it
+    /// stays, and the answer is false. Only the store's own copies are removed, never anything
+    /// in the screenshot folder; the server's echo can't bring it back (`deletedRemote`).
+    public func delete(_ id: UUID) async -> Bool {
+        guard let record = await store.records().first(where: { $0.id == id }) else { return true }
+        if let publicId = record.remote?.publicId {
+            do {
+                try await api.deleteCapture(publicId)
+            } catch APIError.rejected(status: 404, _) {
+                // Already deleted elsewhere.
+            } catch {
+                log.error("couldn't delete a capture: \(String(describing: error), privacy: .public)")
+                return false
+            }
+            deletedRemote.append(publicId)
+            if deletedRemote.count > Self.deletedMemory { deletedRemote.removeFirst(deletedRemote.count - Self.deletedMemory) }
+        }
+        try? await store.remove(id)
+        await reload()
+        return true
+    }
+
     // MARK: - Search
 
     /// Every term must appear (case-insensitive) in the OCR text, tags, app, window or page address.

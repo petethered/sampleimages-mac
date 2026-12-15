@@ -159,6 +159,15 @@ final class FakeAPI: CaptureAPI, @unchecked Sendable {
         return try captureResult.get().get()
     }
 
+    let deleted = Locked<[String]>([])
+    /// What deleteCapture(_:) throws, if anything.
+    let deleteError = Locked<APIError?>(nil)
+
+    func deleteCapture(_ publicId: String) async throws {
+        deleted.mutate { $0.append(publicId) }
+        if let error = deleteError.get() { throw error }
+    }
+
     func setShared(_ publicId: String, _ shared: Bool) async throws -> RemoteCapture {
         self.shared.mutate { $0.append((publicId, shared)) }
         var c = try captureResult.get().get()

@@ -13,6 +13,8 @@ struct IconButton: View {
     var done = false
     var size = DesignTokens.iconButton
     var background = Color.clear
+    /// The symbol's colour; the delete buttons use DesignTokens.destructive.
+    var tint = Color.primary
     let action: () -> Void
     @State private var hovering = false
 
@@ -20,7 +22,7 @@ struct IconButton: View {
         Button(action: action) {
             Image(systemName: done ? "checkmark" : symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(done ? DesignTokens.accent : .primary)
+                .foregroundStyle(done ? DesignTokens.accent : tint)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: size.width, height: size.height)
                 .background(hovering ? DesignTokens.controlHover : background,
@@ -64,11 +66,16 @@ struct CaptureImage: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                if let image = NSImage(contentsOf: url) {
-                    Image(nsImage: image).resizable().scaledToFill()
-                } else {
-                    Color.secondary.opacity(0.15)
-                }
+                // The filled image sits in an overlay on a flexible clear view, so it takes the
+                // frame it's given: a wide screenshot can't report its scaled width and stretch
+                // the latest card past the menu (which centred and clipped it).
+                Color.secondary.opacity(0.15)
+                    .overlay {
+                        if let image = NSImage(contentsOf: url) {
+                            Image(nsImage: image).resizable().scaledToFill()
+                        }
+                    }
+                    .clipped()
                 if copied {
                     Text("Copied")
                         .font(.system(size: 10, weight: .bold))

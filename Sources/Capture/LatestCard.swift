@@ -79,6 +79,10 @@ struct LatestCard: View {
                     flash(.share, in: $copied) { await model.engine.copyShareURL(record.id) }
                 }
                 .disabled(!ready)
+                IconButton(symbol: "trash", label: "Delete", size: CGSize(width: 36, height: 32),
+                           background: DesignTokens.destructive.opacity(0.1), tint: DesignTokens.destructive) {
+                    model.askToDelete(record)
+                }
             }
         }
         .padding(.horizontal, DesignTokens.space14)

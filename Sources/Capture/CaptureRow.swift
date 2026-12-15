@@ -1,7 +1,7 @@
 import CaptureCore
 import SwiftUI
 
-/// An earlier capture: thumbnail (copies the image), source, status and the three copy actions.
+/// An earlier capture: thumbnail (copies the image), source, status, the three copy actions and Delete.
 struct CaptureRow: View {
     let model: AppModel
     let record: CaptureRecord
@@ -53,6 +53,10 @@ struct CaptureRow: View {
             }
             .disabled(!ready)
             .opacity(ready ? 1 : 0.35)
+            // Deleting works whatever the upload state.
+            IconButton(symbol: "trash", label: "Delete", tint: DesignTokens.destructive) {
+                model.askToDelete(record)
+            }
         }
         .padding(.horizontal, DesignTokens.space14)
         .frame(height: DesignTokens.rowHeight)

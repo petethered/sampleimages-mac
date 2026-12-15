@@ -299,6 +299,32 @@ final class AppModel {
         Task { await queue.retry(id) }
     }
 
+    /// The capture the menu is asking about ("Delete this capture?"), and whether the last try failed.
+    var confirmingDelete: CaptureRecord?
+    var deleteFailed = false
+    var deleting = false
+
+    func askToDelete(_ record: CaptureRecord) {
+        deleteFailed = false
+        confirmingDelete = record
+    }
+
+    func cancelDelete() {
+        confirmingDelete = nil
+        deleteFailed = false
+    }
+
+    /// Deletes the capture being confirmed; on failure the confirmation stays open and says so.
+    func confirmDelete() {
+        guard let record = confirmingDelete, !deleting else { return }
+        deleting = true
+        Task {
+            let ok = await engine.delete(record.id)
+            deleting = false
+            if ok { confirmingDelete = nil } else { deleteFailed = true }
+        }
+    }
+
     func togglePause() {
         settings.paused.toggle()
     }
