@@ -1,6 +1,6 @@
 # mac/CLAUDE.md
 
-The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple silicon. Plan: `docs/plans/2026-12-14-capture-mac.md`. Spec: §6.2 of `docs/specs/2026-12-14-capture-design.md`.
+The SampleImages menu-bar app (Capture until 1.0.4; the bundle ID, Application Support folder, Keychain label and executable keep the old name on purpose): Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple silicon. Plan: `docs/plans/2026-12-14-capture-mac.md`. Spec: §6.2 of `docs/specs/2026-12-14-capture-design.md`.
 
 ## Layout
 
@@ -32,8 +32,8 @@ The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple sili
 ```sh
 bin/check.sh                     # swift build + swift test → SUMMARY block
 bin/check.sh --filter APIClient  # one suite
-bin/build.sh                     # release build → build/Capture.app, signed
-bin/build.sh --install           # + replace /Applications/Capture.app and launch it
+bin/build.sh                     # release build → build/SampleImages.app, signed
+bin/build.sh --install           # + replace /Applications/SampleImages.app (removing an old Capture.app) and launch it
 bin/release.sh --notes "…" [--no-upload]   # notarize, dmg, feed, upload, tag (Releasing)
 ```
 
@@ -53,8 +53,8 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **Accent:** `#D9542B` is the only accent. Status colours adapt to dark mode.
 - **The menu-bar icon** opens the menu on a left or a right click (`StatusItemDropTarget` turns a right click on the button into a click).
 - **Settings window:** direction S3, "Refined tabs" (picked 2026-12-14 on the same canvas): an icon-over-label tab bar, then right-aligned labels and native controls, with the account header (initial in the accent, status dot) as the signature. `SettingsView.swift`; the selected tab is remembered (`settingsTab`).
-- **Screenshotting the menu:** `open -a /Applications/Capture.app --args -openMenuOnLaunch YES` opens the menu at launch; then `screencapture -l <window id>` (the menu window is owned by Capture, with no title).
-- **Screenshotting the settings window:** computer use can't find the app (it isn't indexed), so launch it with `open -a /Applications/Capture.app --args -openSettingsOnLaunch YES` (optionally `defaults write com.meezer.capturesampleimages settingsTab capture` first) and capture with `screencapture -l <window id>`.
+- **Screenshotting the menu:** `open -a /Applications/SampleImages.app --args -openMenuOnLaunch YES` opens the menu at launch; then `screencapture -l <window id>` (the menu window is owned by Capture, with no title).
+- **Screenshotting the settings window:** computer use can't find the app (it isn't indexed), so launch it with `open -a /Applications/SampleImages.app --args -openSettingsOnLaunch YES` (optionally `defaults write com.meezer.capturesampleimages settingsTab capture` first) and capture with `screencapture -l <window id>`.
 
 ## Facts found the hard way
 
@@ -109,14 +109,14 @@ One command, from a clean, pushed `main`: bump `VERSION`, commit, push, then `bi
 2. builds; notarizes and staples the app; makes the dmg with `bin/make-dmg.sh` (a 660×400 window: background, app on the left, Applications on the right, the app icon as the volume icon; Finder lays it out by AppleScript, so no volume named Capture may be mounted); signs, notarizes and staples the dmg;
 3. checks Gatekeeper on the app, the dmg and a quarantined copy (all must say `source=Notarized Developer ID`);
 4. signs the dmg for Sparkle and writes `appcast.xml` (newest release only) and `latest.json` (the web download page);
-5. uploads the dmg to `capture.sampleimages.com/download/`, checks it answers with the signed length, and only then uploads the two feed files;
+5. uploads the dmg (`SampleImages-<v>.dmg`) to `sampleimages.com/download/` (the same folder capture.sampleimages.com/download/ serves, so 1.0.3 and older still find the feed), checks it answers with the signed length, and only then uploads the two feed files;
 6. probes the live files and tags `mac-v<version>`.
 
 Output lands in `mac/release/` (gitignored). Notarization takes about a minute per round.
 
 - **Notarization** uses the keychain profile `<notary-profile>` (MEEZER team; profiles aren't per app). Override with `NOTARY_PROFILE=…`. If Apple rejects a build, the script prints the issues and saves the log as `release/notary-<app|dmg>.log`; nothing is uploaded.
 - **The Sparkle key** is in the login Keychain under account `com.meezer.capturesampleimages`, with a backup in `credentials/sparkle-private-key.txt`. On a new Mac: `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account com.meezer.capturesampleimages -f ../credentials/sparkle-private-key.txt`. Losing it means installed copies can't be updated: they'd need a manual reinstall.
-- **In the app:** Sparkle checks daily. A scheduled check that finds an update shows a notice in the menu ("Capture x is available." → Install…) rather than a window; Settings → General has the toggle and "Check now…". There's no menu-footer link: a fifth link doesn't fit the menu's width. The XPC services are removed from the embedded framework (not sandboxed).
+- **In the app:** Sparkle checks daily. A scheduled check that finds an update shows a notice in the menu ("SampleImages x is available." → Install…) rather than a window; Settings → General has the toggle and "Check now…". There's no menu-footer link: a fifth link doesn't fit the menu's width. The XPC services are removed from the embedded framework (not sandboxed).
 - **The server:** `web/public/.htaccess` keeps `/download` on the web app while serving files under `/download/` directly (feed files no-cache, dmgs cached for good). `web/bin/deploy.sh` never touches `download/`.
 
 ## Where data lives
