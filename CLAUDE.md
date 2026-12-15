@@ -10,7 +10,9 @@ The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple sili
   - `CaptureCoreTests` (Swift Testing).
 - `Resources/Info.plist`: bundle id `com.meezer.capturesampleimages`, `LSUIElement` (no Dock icon). `__VERSION__`/`__BUILD__` are filled in by `bin/build.sh`.
 - `Resources/Capture.entitlements`: Apple Events only (browser page addresses).
-- `bin/lib.sh`: shared colored output and the SUMMARY block.
+- `Resources/sparkle-public-key.txt`: the Sparkle update key's public half, put into Info.plist by `bin/build.sh`.
+- `VERSION`: the marketing version (`1.0.0`). The build number is the commit count on `main`.
+- `bin/lib.sh`: shared colored output and the SUMMARY block. `bin/release-lib.sh`: the feed writers (tested by `bin/test-release.sh`, which `check.sh` runs).
 
 `Sources/CaptureCore/` folders:
 - `API/`: client, models, multipart.
@@ -30,12 +32,14 @@ bin/check.sh                     # swift build + swift test → SUMMARY block
 bin/check.sh --filter APIClient  # one suite
 bin/build.sh                     # release build → build/Capture.app, signed
 bin/build.sh --install           # + replace /Applications/Capture.app and launch it
+bin/release.sh --notes "…"       # notarize, dmg, Sparkle feed, upload, tag (see Releasing)
+bin/release.sh --notes "…" --no-upload   # everything up to the upload
 ```
 
 ## Rules
 
-- **Always build signed** with `Developer ID Application: MEEZER LLC (9D9QLD669R)`, including dev builds. macOS ties the Keychain token and the Screen Recording / Automation permissions to the code signature. An ad-hoc build would re-prompt and lose the token on every rebuild. Notarization, Sparkle and the dmg are Plan 4.
-- No third-party dependencies (SwiftPM resource bundles don't load from a hand-assembled `.app`).
+- **Always build signed** with `Developer ID Application: MEEZER LLC (9D9QLD669R)`, including dev builds. macOS ties the Keychain token and the Screen Recording / Automation permissions to the code signature. An ad-hoc build would re-prompt and lose the token on every rebuild.
+- No third-party dependencies, except Sparkle (SwiftPM resource bundles don't load from a hand-assembled `.app`; Sparkle is a framework that `build.sh` copies into `Contents/Frameworks`, so that doesn't apply to it).
 - Swift 6 language mode. UI and pasteboard code is `@MainActor`; Vision and file I/O stay off the main actor.
 - Never log the device token, OCR text, window titles or URLs. Use `os.Logger` (subsystem `com.meezer.capturesampleimages`) with `privacy: .private` for anything user-derived.
 - Never move, rename, modify or delete files in the user's screenshot folder.
@@ -95,9 +99,22 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 - **Automation:** asked once per browser, for the page address. If it's denied, the address is skipped.
 - **The clipboard watcher needs neither.**
 
-## Left for Plan 4
+## Releasing
 
-Notarization, Sparkle updates, the dmg and the download page.
+One command, from a clean, pushed `main`: bump `VERSION`, commit, push, then `bin/release.sh --notes "What changed"`. It:
+1. checks the branch, the tree, the notary profile, the Sparkle key, and that the build number is above the live one (Sparkle ignores anything else);
+2. builds; notarizes and staples the app; makes the dmg (app + Applications link); signs, notarizes and staples the dmg;
+3. checks Gatekeeper on the app, the dmg and a quarantined copy (all must say `source=Notarized Developer ID`);
+4. signs the dmg for Sparkle and writes `appcast.xml` (newest release only) and `latest.json` (the web download page);
+5. uploads the dmg to `capture.sampleimages.com/download/`, checks it answers with the signed length, and only then uploads the two feed files;
+6. probes the live files and tags `mac-v<version>`.
+
+Output lands in `mac/release/` (gitignored). Notarization takes about a minute per round.
+
+- **Notarization** uses the keychain profile `<notary-profile>` (MEEZER team; profiles aren't per app). Override with `NOTARY_PROFILE=…`. If Apple rejects a build, the script prints the issues and saves the log as `release/notary-<app|dmg>.log`; nothing is uploaded.
+- **The Sparkle key** is in the login Keychain under account `com.meezer.capturesampleimages`, with a backup in `credentials/sparkle-private-key.txt`. On a new Mac: `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account com.meezer.capturesampleimages -f ../credentials/sparkle-private-key.txt`. Losing it means installed copies can't be updated: they'd need a manual reinstall.
+- **In the app:** Sparkle checks daily. A scheduled check that finds an update shows a notice in the menu ("Capture x is available." → Install…) rather than a window; Settings → General has the toggle and Check Now. The XPC services are removed from the embedded framework (not sandboxed).
+- **The server:** `web/public/.htaccess` keeps `/download` on the web app while serving files under `/download/` directly (feed files no-cache, dmgs cached for good). `web/bin/deploy.sh` never touches `download/`.
 
 ## Where data lives
 
