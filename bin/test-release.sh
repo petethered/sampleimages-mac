@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Tests for bin/release-lib.sh (the feed writers). Run by bin/check.sh.
 # Prints "release-lib: N passed" and exits 0, or names each failure and exits 1.
+# Meant to run through bin/check.sh, which colours and summarises it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source bin/release-lib.sh || { echo "release-lib: cannot load bin/release-lib.sh"; exit 1; }
 
 PASSED=0; FAILED=0
 pass() { PASSED=$((PASSED + 1)); }
-failt() { FAILED=$((FAILED + 1)); echo "FAIL: $*"; }
-check() { local name=$1; shift; if "$@"; then pass; else failt "$name"; fi; }
+fail_test() { FAILED=$((FAILED + 1)); echo "FAIL: $*"; }
+check() { local name=$1; shift; if "$@"; then pass; else fail_test "$name"; fi; }
 contains() { [[ "$1" == *"$2"* ]]; }
 
 URL=https://capture.sampleimages.com/download/Capture-1.0.0.dmg
@@ -29,9 +30,19 @@ m = json.load(sys.stdin)
 assert m == {\"version\": \"1.0.0\", \"build\": 412, \"url\": sys.argv[1], \"minimumSystemVersion\": \"14.0\", \"publishedAt\": 1797300000}, m
 " "$1"' _ "$URL"
 
-check "a higher build is newer" version_gt 413 412
-check "the same build is not newer" bash -c 'source bin/release-lib.sh; ! version_gt 412 412'
-check "a lower build is not newer" bash -c 'source bin/release-lib.sh; ! version_gt 9 412'
+check "a higher build is newer" build_gt 413 412
+check "the same build is not newer" bash -c 'source bin/release-lib.sh; ! build_gt 412 412'
+check "a lower build is not newer" bash -c 'source bin/release-lib.sh; ! build_gt 9 412'
+
+check "404 means no release yet" [ "$(live_state 404 'text/html; charset=iso-8859-1')" = none ]
+check "200 JSON means a live release" [ "$(live_state 200 application/json)" = live ]
+check "200 HTML (a proxy page) is an error, not a first release" [ "$(live_state 200 text/html)" = error ]
+check "a 5xx is an error, not a first release" [ "$(live_state 503 application/json)" = error ]
+check "a timeout (code 000) is an error" [ "$(live_state 000 '')" = error ]
+
+SIGNED='sparkle:edSignature="Ab+c/9==" length="1819504"'
+check "sign_update output gives the signature and length" [ "$(parse_sign_update "$SIGNED")" = "Ab+c/9== 1819504" ]
+check "unreadable sign_update output gives nothing" [ -z "$(parse_sign_update 'error: no key')" ]
 
 if [[ $FAILED -eq 0 ]]; then echo "release-lib: $PASSED passed"; exit 0; fi
 echo "release-lib: $FAILED failed, $PASSED passed"; exit 1

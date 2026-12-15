@@ -44,12 +44,13 @@ final class Updater: NSObject, SPUStandardUserDriverDelegate {
     }
 
     nonisolated func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
-        let version = update.displayVersionString
+        // Sparkle calls its user-driver delegate on the main thread; staying synchronous keeps
+        // the set and the clear below in order.
         let quiet = !handleShowingUpdate && !state.userInitiated
-        Task { @MainActor in if quiet { self.availableVersion = version } }
+        MainActor.assumeIsolated { if quiet { availableVersion = update.displayVersionString } }
     }
 
     nonisolated func standardUserDriverWillFinishUpdateSession() {
-        Task { @MainActor in self.availableVersion = nil }
+        MainActor.assumeIsolated { availableVersion = nil }
     }
 }

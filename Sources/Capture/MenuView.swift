@@ -86,10 +86,10 @@ struct MenuView: View {
             notice("Sign in to upload: captures are queued.", action: "Sign in…") { openSettings() }
         } else if let held = model.heldMessage {
             notice("\(held). The link in your inbox finishes it.", action: nil) {}
-        } else if let message = model.shortcutUnavailable {
-            notice(message, action: "Settings…") { openSettings() }
         } else if let version = model.updater.availableVersion {
             notice("Capture \(version) is available.", action: "Install…") { model.updater.checkForUpdates() }
+        } else if let message = model.shortcutUnavailable {
+            notice(message, action: "Settings…") { openSettings() }
         }
     }
 

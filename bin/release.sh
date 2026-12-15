@@ -15,13 +15,13 @@ source bin/release-lib.sh
 
 NOTARY_PROFILE=${NOTARY_PROFILE:-<notary-profile>}
 IDENTITY="Developer ID Application: MEEZER LLC (9D9QLD669R)"
-SPARKLE_ACCOUNT=com.meezer.capturesampleimages
+SPARKLE_ACCOUNT=com.meezer.capturesampleimages   # the key's Keychain account; the bundle id by convention
 SITE=https://capture.sampleimages.com
 KEY=<ssh-key>
 HOST=deploy@release-host
 DEST=/srv/app/capture.sampleimages.com/web/download
 SPARKLE_BIN=.build/artifacts/sparkle/Sparkle/bin
-MIN_OS=14.0
+MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)
 OUT=release
 
 NOTES=""; UPLOAD=1
@@ -59,35 +59,42 @@ if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1
 else stop "notary profile $NOTARY_PROFILE doesn't work: xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <LLC Apple ID> --team-id 9D9QLD669R"; fi
 
 [[ -x $SPARKLE_BIN/sign_update ]] || swift package resolve >/dev/null 2>&1
-PROBE=$(mktemp); echo probe >"$PROBE"
-if "$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" -p "$PROBE" >/dev/null 2>&1; then ok "Sparkle signing key found (Keychain account $SPARKLE_ACCOUNT)"
-else rm -f "$PROBE"; stop "no Sparkle key in the Keychain: restore it with  $SPARKLE_BIN/generate_keys --account $SPARKLE_ACCOUNT -f ../credentials/sparkle-private-key.txt"; fi
-rm -f "$PROBE"
+KEY_TEST_FILE=$(mktemp); echo key-test >"$KEY_TEST_FILE"
+if "$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" -p "$KEY_TEST_FILE" >/dev/null 2>&1; then ok "Sparkle signing key found (Keychain account $SPARKLE_ACCOUNT)"
+else rm -f "$KEY_TEST_FILE"; stop "no Sparkle key in the Keychain: restore it with  $SPARKLE_BIN/generate_keys --account $SPARKLE_ACCOUNT -f ../credentials/sparkle-private-key.txt"; fi
+rm -f "$KEY_TEST_FILE"
 
-LIVE=$(curl -s -m 15 -H 'Cache-Control: no-cache' -w '\n%{content_type}' "$SITE/download/latest.json")
-LIVE_TYPE=$(tail -1 <<<"$LIVE"); LIVE_BODY=$(sed '$d' <<<"$LIVE")
-if [[ "$LIVE_TYPE" == *json* ]]; then
-    LIVE_BUILD=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["build"])' "$LIVE_BODY" 2>/dev/null)
-    LIVE_VERSION=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$LIVE_BODY" 2>/dev/null)
-    version_gt "$BUILD" "${LIVE_BUILD:-x}" || stop "build $BUILD isn't higher than the live build ${LIVE_BUILD:-?} ($LIVE_VERSION)"
-    [[ "$VERSION" != "$LIVE_VERSION" ]] || stop "version $VERSION is already live: bump mac/VERSION, commit and push"
-    ok "live release is $LIVE_VERSION ($LIVE_BUILD); this one is newer"; note "replaces: $LIVE_VERSION ($LIVE_BUILD)"
-else
-    ok "no live release yet"; note "replaces: nothing (first release)"
+# A dmg name is never reused: browsers and Cloudflare keep dmgs for a year, so new bytes under an
+# old name would fail Sparkle's signature check for everyone who got the cached copy.
+if ssh -i "$KEY" -o BatchMode=yes "$HOST" "test -e $DEST/$DMG_NAME" 2>/dev/null; then
+    stop "$DMG_NAME is already on the server: bump mac/VERSION, commit, push and release again"
 fi
+LIVE=$(curl -s -m 15 -H 'Cache-Control: no-cache' -w '\n%{http_code} %{content_type}' "$SITE/download/latest.json")
+LIVE_STATUS=$(tail -1 <<<"$LIVE"); LIVE_BODY=$(sed '$d' <<<"$LIVE")
+case $(live_state "${LIVE_STATUS%% *}" "${LIVE_STATUS#* }") in
+    none) ok "no live release yet"; note "replaces: nothing (first release)" ;;
+    live)
+        read -r LIVE_VERSION LIVE_BUILD < <(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(m["version"], m["build"])' "$LIVE_BODY" 2>/dev/null)
+        build_gt "$BUILD" "${LIVE_BUILD:-x}" || stop "build $BUILD isn't higher than the live build ${LIVE_BUILD:-?} (${LIVE_VERSION:-?})"
+        [[ "$VERSION" != "$LIVE_VERSION" ]] || stop "version $VERSION is already live: bump mac/VERSION, commit and push"
+        ok "live release is $LIVE_VERSION ($LIVE_BUILD); this one is newer"; note "replaces: $LIVE_VERSION ($LIVE_BUILD)" ;;
+    *) stop "couldn't read the live latest.json (got: $LIVE_STATUS): not guessing whether this is a first release" ;;
+esac
 
 # --- 2. Build -------------------------------------------------------------------------
 STAGE=build
 step "bin/build.sh"
 BUILD_OUT=$(bin/build.sh 2>&1)
 grep -q '^result: OK' <<<"$BUILD_OUT" || { sed -n '/SUMMARY/,$p' <<<"$BUILD_OUT"; stop "build failed"; }
+BUILT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/Capture.app/Contents/Info.plist)
+[[ "$BUILT" == "$BUILD" ]] || stop "the app was built as build $BUILT, expected $BUILD"
 ok "built and signed build/Capture.app"
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 # notarize <file> <label>: submits, waits, stops with Apple's log unless Accepted.
 notarize() {
     local file=$1 label=$2 json id status
-    step "notarizing $label (usually 2–10 minutes)"
+    step "notarizing $label (usually about a minute; Apple can take up to 10)"
     json=$(xcrun notarytool submit "$file" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json 2>"$OUT/notary-$label.err" | grep '^{' | tail -1)
     id=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("id",""))' "$json" 2>/dev/null)
     status=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$json" 2>/dev/null)
@@ -154,9 +161,8 @@ done
 STAGE=feed
 step "signing for Sparkle and writing the feed"
 SIGNED=$("$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" "$OUT/$DMG_NAME") || stop "sign_update failed"
-ED_SIG=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$SIGNED")
-LENGTH=$(sed -n 's/.*length="\([0-9]*\)".*/\1/p' <<<"$SIGNED")
-[[ -n "$ED_SIG" && -n "$LENGTH" ]] || stop "couldn't read sign_update's output"
+read -r ED_SIG LENGTH <<<"$(parse_sign_update "$SIGNED")"
+[[ -n "${ED_SIG:-}" && -n "${LENGTH:-}" ]] || stop "couldn't read sign_update's output"
 [[ "$LENGTH" == "$(stat -f%z "$OUT/$DMG_NAME")" ]] || stop "signed length $LENGTH doesn't match the file"
 NOW=$(date +%s)
 appcast_xml "$VERSION" "$BUILD" "$DMG_URL" "$LENGTH" "$ED_SIG" "$MIN_OS" "$(LC_ALL=C date -u -r "$NOW" '+%a, %d %b %Y %H:%M:%S +0000')" "$NOTES" >"$OUT/appcast.xml"
@@ -177,18 +183,20 @@ SSH="ssh -i $KEY -o BatchMode=yes"
 step "uploading $DMG_NAME"
 $SSH "$HOST" "mkdir -p $DEST" || stop "couldn't make $DEST on the server"
 rsync -az -e "$SSH" "$OUT/$DMG_NAME" "$HOST:$DEST/" || stop "rsync of the dmg failed"
-GOT=$(curl -s -m 120 -o /dev/null -w '%{http_code} %{size_download}' "$DMG_URL?check=$NOW")
+GOT=$(curl -s -m 600 -o /dev/null -w '%{http_code} %{size_download}' "$DMG_URL")
 [[ "$GOT" == "200 $LENGTH" ]] || stop "the live dmg answered '$GOT', expected '200 $LENGTH': feed not published"
 ok "dmg live at $DMG_URL"; note "uploaded: $DMG_NAME"
-step "publishing appcast.xml and latest.json"
-rsync -az -e "$SSH" "$OUT/appcast.xml" "$OUT/latest.json" "$HOST:$DEST/" || stop "rsync of the feed failed"
+step "publishing latest.json, then appcast.xml"
+# latest.json first: the next release's preflight reads it, so it must never lag the feed.
+rsync -az -e "$SSH" "$OUT/latest.json" "$HOST:$DEST/" || stop "rsync of latest.json failed"
+rsync -az -e "$SSH" "$OUT/appcast.xml" "$HOST:$DEST/" || stop "rsync of appcast.xml failed (latest.json is already live: rerun just this upload by hand)"
 ok "feed uploaded"; note "uploaded: appcast.xml, latest.json"
 
 # --- 9. Probe ---------------------------------------------------------------------------------------
 STAGE=probe
 step "probing the live files"
 PROBE_FAILED=0
-probe() { if [[ $2 == 0 ]]; then ok "$1"; note "probe $1: ok"; else fail "$1"; PROBE_FAILED=1; fi; }
+probe() { if [[ $2 == 0 ]]; then ok "$1"; note "$1: ok"; else fail "$1"; PROBE_FAILED=1; fi; }
 HDR=$(mktemp); BODY=$(mktemp)
 curl -s -m 15 -D "$HDR" -o "$BODY" "$SITE/download/latest.json"
 grep -qi '^content-type: application/json' "$HDR" && grep -qi '^cache-control: no-cache' "$HDR" \
@@ -197,15 +205,15 @@ probe "latest.json is JSON, no-cache, build $BUILD" $?
 curl -s -m 15 -D "$HDR" -o "$BODY" "$SITE/download/appcast.xml"
 grep -qi '^cache-control: no-cache' "$HDR" && grep -q "<sparkle:version>$BUILD</sparkle:version>" "$BODY"
 probe "appcast.xml is no-cache, build $BUILD" $?
-curl -s -m 15 -o "$BODY" "$SITE/download"; grep -q '<div id="root">' "$BODY"
-probe "/download still loads the web app" $?
+CODE=$(curl -s -m 15 -o "$BODY" -w '%{http_code}' "$SITE/download"); grep -q '<div id="root">' "$BODY" && [[ $CODE == 200 ]]
+probe "/download still loads the web app ($CODE)" $?
 rm -f "$HDR" "$BODY"
 [[ $PROBE_FAILED -eq 0 ]] || stop "live probes failed (the release is uploaded; check the server)"
 
 # --- 10. Tag ------------------------------------------------------------------------------------------
 STAGE=tag
 TAG=mac-v$VERSION
-git tag "$TAG" && git push -q origin "$TAG" || stop "tagging $TAG failed"
+git tag "$TAG" && git push -q origin "$TAG" || stop "tagging $TAG failed (the release is live: push the tag by hand with  git push origin $TAG)"
 ok "tagged and pushed $TAG"; note "tag: $TAG"
 
 ok "Capture $VERSION ($BUILD) is released"

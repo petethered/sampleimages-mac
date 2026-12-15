@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the package and runs the unit tests. Usage: bin/check.sh [--filter <regex>]
+# Builds the package, runs the release helper tests (bin/test-release.sh) and the unit tests. Usage: bin/check.sh [--filter <regex>]
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source bin/lib.sh
@@ -19,9 +19,13 @@ else
     fail "build failed, see $LOG_DIR/build.log"; summary FAIL; exit 1
 fi
 
-step "release feed writers (bin/test-release.sh)"
-if RELEASE_LINE=$(bin/test-release.sh 2>&1); then ok "$RELEASE_LINE"; note "$RELEASE_LINE"
-else echo "$RELEASE_LINE"; fail "release feed writer tests failed"; summary FAIL; exit 1; fi
+step "release helpers (bin/test-release.sh)"
+if RELEASE_LINE=$(bin/test-release.sh 2>&1); then
+    ok "$RELEASE_LINE"; note "$RELEASE_LINE"
+else
+    echo "$RELEASE_LINE"
+    fail "release helper tests failed"; summary FAIL; exit 1
+fi
 
 step "swift test ${FILTER[*]+${FILTER[*]}}"
 swift test ${FILTER[@]+"${FILTER[@]}"} >"$LOG_DIR/test.log" 2>&1

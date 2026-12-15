@@ -1,4 +1,4 @@
-# Feed writers for bin/release.sh. Source it; don't run it. Pure functions: no network, no files.
+# Release helpers for bin/release.sh (feed writers and the parsing it relies on). Source it; don't run it. Pure functions: no network, no files.
 # Tested by bin/test-release.sh.
 
 # Escapes text for XML/HTML: & < > " '
@@ -41,4 +41,22 @@ print(json.dumps({"version": v, "build": int(b), "url": u, "minimumSystemVersion
 }
 
 # Succeeds when build number $1 is greater than build number $2 (integers).
-version_gt() { [[ $1 =~ ^[0-9]+$ && $2 =~ ^[0-9]+$ ]] && (( $1 > $2 )); }
+build_gt() { [[ $1 =~ ^[0-9]+$ && $2 =~ ^[0-9]+$ ]] && (( $1 > $2 )); }
+
+# What the live latest.json says about the current release, from its HTTP status and content type:
+#   none  (404: nothing released yet)   live  (200 JSON)   error  (anything else: don't guess)
+live_state() {
+    local code=$1 type=$2
+    if [[ $code == 404 ]]; then echo none
+    elif [[ $code == 200 && $type == *json* ]]; then echo live
+    else echo error; fi
+}
+
+# sign_update's output ('sparkle:edSignature="…" length="…"') → "<signature> <length>", or nothing.
+parse_sign_update() {
+    local sig len
+    sig=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$1")
+    len=$(sed -n 's/.*length="\([0-9]*\)".*/\1/p' <<<"$1")
+    [[ -n $sig && -n $len ]] && echo "$sig $len"
+    return 0
+}

@@ -12,7 +12,8 @@ The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple sili
 - `Resources/Capture.entitlements`: Apple Events only (browser page addresses).
 - `Resources/sparkle-public-key.txt`: the Sparkle update key's public half, put into Info.plist by `bin/build.sh`.
 - `VERSION`: the marketing version (bump it for each release). The build number is the commit count on `main`.
-- `bin/lib.sh`: shared colored output and the SUMMARY block. `bin/release-lib.sh`: the feed writers (tested by `bin/test-release.sh`, which `check.sh` runs).
+- `bin/lib.sh`: shared colored output and the SUMMARY block.
+- `bin/release-lib.sh`: the release helpers: feed writers and the parsing `release.sh` relies on. Tested by `bin/test-release.sh`, which `check.sh` runs.
 
 `Sources/CaptureCore/` folders:
 - `API/`: client, models, multipart.
@@ -32,8 +33,7 @@ bin/check.sh                     # swift build + swift test → SUMMARY block
 bin/check.sh --filter APIClient  # one suite
 bin/build.sh                     # release build → build/Capture.app, signed
 bin/build.sh --install           # + replace /Applications/Capture.app and launch it
-bin/release.sh --notes "…"       # notarize, dmg, Sparkle feed, upload, tag (see Releasing)
-bin/release.sh --notes "…" --no-upload   # everything up to the upload
+bin/release.sh --notes "…" [--no-upload]   # notarize, dmg, feed, upload, tag (Releasing)
 ```
 
 ## Rules
@@ -102,7 +102,7 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 ## Releasing
 
 One command, from a clean, pushed `main`: bump `VERSION`, commit, push, then `bin/release.sh --notes "What changed"`. It:
-1. checks the branch, the tree, the notary profile, the Sparkle key, and that the build number is above the live one (Sparkle ignores anything else);
+1. checks the branch, the tree, the notary profile, the Sparkle key, that the dmg name is new (dmgs are cached for a year, so a name is never reused), and that the build number is above the live one (Sparkle ignores anything else). If the live `latest.json` can't be read, it stops rather than assume a first release;
 2. builds; notarizes and staples the app; makes the dmg (app + Applications link); signs, notarizes and staples the dmg;
 3. checks Gatekeeper on the app, the dmg and a quarantined copy (all must say `source=Notarized Developer ID`);
 4. signs the dmg for Sparkle and writes `appcast.xml` (newest release only) and `latest.json` (the web download page);
@@ -113,7 +113,7 @@ Output lands in `mac/release/` (gitignored). Notarization takes about a minute p
 
 - **Notarization** uses the keychain profile `<notary-profile>` (MEEZER team; profiles aren't per app). Override with `NOTARY_PROFILE=…`. If Apple rejects a build, the script prints the issues and saves the log as `release/notary-<app|dmg>.log`; nothing is uploaded.
 - **The Sparkle key** is in the login Keychain under account `com.meezer.capturesampleimages`, with a backup in `credentials/sparkle-private-key.txt`. On a new Mac: `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account com.meezer.capturesampleimages -f ../credentials/sparkle-private-key.txt`. Losing it means installed copies can't be updated: they'd need a manual reinstall.
-- **In the app:** Sparkle checks daily. A scheduled check that finds an update shows a notice in the menu ("Capture x is available." → Install…) rather than a window; Settings → General has the toggle and Check Now. The XPC services are removed from the embedded framework (not sandboxed).
+- **In the app:** Sparkle checks daily. A scheduled check that finds an update shows a notice in the menu ("Capture x is available." → Install…) rather than a window; Settings → General has the toggle and "Check now…". There's no menu-footer link: a fifth link doesn't fit the menu's width. The XPC services are removed from the embedded framework (not sandboxed).
 - **The server:** `web/public/.htaccess` keeps `/download` on the web app while serving files under `/download/` directly (feed files no-cache, dmgs cached for good). `web/bin/deploy.sh` never touches `download/`.
 
 ## Where data lives

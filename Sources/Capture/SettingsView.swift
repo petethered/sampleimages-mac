@@ -389,7 +389,7 @@ private struct ShortcutPane: View {
 private struct GeneralPane: View {
     let model: AppModel
     @State private var launchAtLogin = false
-    @State private var checksForUpdates = true
+    @State private var automaticallyChecks = true
 
     var body: some View {
         SettingsGrid {
@@ -398,9 +398,9 @@ private struct GeneralPane: View {
                     .onChange(of: launchAtLogin) { _, on in model.launchAtLogin = on }
             }
             SettingsRow(label: "Updates") {
-                Toggle("Check for updates automatically", isOn: $checksForUpdates)
-                    .onChange(of: checksForUpdates) { _, on in model.updater.automaticallyChecks = on }
-                Button("Check Now") { model.updater.checkForUpdates() }
+                Toggle("Check for updates automatically", isOn: $automaticallyChecks)
+                    .onChange(of: automaticallyChecks) { _, on in model.updater.automaticallyChecks = on }
+                Button("Check now…") { model.updater.checkForUpdates() }
                 Hint("You're on Capture \(model.updater.currentVersion).")
             }
             SettingsRow(label: "Your captures") {
@@ -413,7 +413,7 @@ private struct GeneralPane: View {
         }
         .onAppear {
             launchAtLogin = model.launchAtLogin
-            checksForUpdates = model.updater.automaticallyChecks
+            automaticallyChecks = model.updater.automaticallyChecks
         }
     }
 }
