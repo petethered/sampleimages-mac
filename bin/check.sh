@@ -19,6 +19,10 @@ else
     fail "build failed, see $LOG_DIR/build.log"; summary FAIL; exit 1
 fi
 
+step "release feed writers (bin/test-release.sh)"
+if RELEASE_LINE=$(bin/test-release.sh 2>&1); then ok "$RELEASE_LINE"; note "$RELEASE_LINE"
+else echo "$RELEASE_LINE"; fail "release feed writer tests failed"; summary FAIL; exit 1; fi
+
 step "swift test ${FILTER[*]+${FILTER[*]}}"
 swift test ${FILTER[@]+"${FILTER[@]}"} >"$LOG_DIR/test.log" 2>&1
 STATUS=$?
