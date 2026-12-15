@@ -16,7 +16,7 @@ source bin/release-lib.sh
 NOTARY_PROFILE=${NOTARY_PROFILE:-<notary-profile>}
 IDENTITY="Developer ID Application: MEEZER LLC (9D9QLD669R)"
 SPARKLE_ACCOUNT=com.meezer.capturesampleimages   # the key's Keychain account; the bundle id by convention
-SITE=https://capture.sampleimages.com
+SITE=https://sampleimages.com
 KEY=<ssh-key>
 HOST=deploy@release-host
 DEST=/srv/app/capture.sampleimages.com/web/download
