@@ -11,7 +11,7 @@ The Capture menu-bar app: Swift 6, SwiftUI `MenuBarExtra`, macOS 14+, Apple sili
 - `Resources/Info.plist`: bundle id `com.meezer.capturesampleimages`, `LSUIElement` (no Dock icon). `__VERSION__`/`__BUILD__` are filled in by `bin/build.sh`.
 - `Resources/Capture.entitlements`: Apple Events only (browser page addresses).
 - `Resources/sparkle-public-key.txt`: the Sparkle update key's public half, put into Info.plist by `bin/build.sh`.
-- `VERSION`: the marketing version (`1.0.0`). The build number is the commit count on `main`.
+- `VERSION`: the marketing version (bump it for each release). The build number is the commit count on `main`.
 - `bin/lib.sh`: shared colored output and the SUMMARY block. `bin/release-lib.sh`: the feed writers (tested by `bin/test-release.sh`, which `check.sh` runs).
 
 `Sources/CaptureCore/` folders:
