@@ -17,7 +17,7 @@ APP=build/SampleImages.app
 # The executable inside keeps its old name, Capture: nothing outside the bundle sees it.
 INSTALL=0; [[ "${1:-}" == "--install" ]] && INSTALL=1
 
-banner "Capture build"
+banner "SampleImages build"
 step "version $VERSION ($BUILD), identity: $IDENTITY"
 note "version: $VERSION ($BUILD)"
 

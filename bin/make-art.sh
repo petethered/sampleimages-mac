@@ -7,7 +7,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 source bin/lib.sh
 
-banner "Capture art"
+banner "SampleImages art"
 WORK=build/art; rm -rf "$WORK"; mkdir -p "$WORK/AppIcon.iconset"
 render() { swift bin/render-svg.swift "$@" 2>&1 || { fail "rendering $2 failed"; summary FAIL; exit 1; }; }
 

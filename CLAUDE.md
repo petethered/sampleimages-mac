@@ -106,7 +106,7 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 
 One command, from a clean, pushed `main`: bump `VERSION`, commit, push, then `bin/release.sh --notes "What changed"`. It:
 1. checks the branch, the tree, the notary profile, the Sparkle key, that the dmg name is new (dmgs are cached for a year, so a name is never reused), and that the build number is above the live one (Sparkle ignores anything else). If the live `latest.json` can't be read, it stops rather than assume a first release;
-2. builds; notarizes and staples the app; makes the dmg with `bin/make-dmg.sh` (a 660×400 window: background, app on the left, Applications on the right, the app icon as the volume icon; Finder lays it out by AppleScript, so no volume named Capture may be mounted); signs, notarizes and staples the dmg;
+2. builds; notarizes and staples the app; makes the dmg with `bin/make-dmg.sh` (a 660×400 window: background, app on the left, Applications on the right, the app icon as the volume icon; Finder lays it out by AppleScript, so no volume named SampleImages may be mounted); signs, notarizes and staples the dmg;
 3. checks Gatekeeper on the app, the dmg and a quarantined copy (all must say `source=Notarized Developer ID`);
 4. signs the dmg for Sparkle and writes `appcast.xml` (newest release only) and `latest.json` (the web download page);
 5. uploads the dmg (`SampleImages-<v>.dmg`) to `sampleimages.com/download/` (the same folder capture.sampleimages.com/download/ serves, so 1.0.3 and older still find the feed), checks it answers with the signed length, and only then uploads the two feed files;

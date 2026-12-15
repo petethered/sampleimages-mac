@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Releases the Mac app: builds, notarizes and staples the app, wraps it in a dmg, notarizes and
 # staples that, signs it for Sparkle, writes the update feed and latest.json, uploads them to
-# capture.sampleimages.com/download/, probes the live files and tags the release.
+# sampleimages.com/download/ (the folder capture.sampleimages.com/download/ also serves, where
+# installed copies up to 1.0.3 read the feed), probes the live files and tags the release.
 #
 #   bin/release.sh --notes "What changed" [--no-upload]
 #
@@ -17,6 +18,7 @@ NOTARY_PROFILE=${NOTARY_PROFILE:-<notary-profile>}
 IDENTITY="Developer ID Application: MEEZER LLC (9D9QLD669R)"
 SPARKLE_ACCOUNT=com.meezer.capturesampleimages   # the key's Keychain account; the bundle id by convention
 SITE=https://sampleimages.com
+LEGACY_SITE=https://capture.sampleimages.com   # installed 1.0.3 and older read the feed here
 KEY=<ssh-key>
 HOST=deploy@release-host
 DEST=/srv/app/capture.sampleimages.com/web/download
@@ -201,6 +203,8 @@ probe "latest.json is JSON, no-cache, build $BUILD" $?
 curl -s -m 15 -D "$HDR" -o "$BODY" "$SITE/download/appcast.xml"
 grep -qi '^cache-control: no-cache' "$HDR" && grep -q "<sparkle:version>$BUILD</sparkle:version>" "$BODY"
 probe "appcast.xml is no-cache, build $BUILD" $?
+curl -s -m 15 -o "$BODY" "$LEGACY_SITE/download/appcast.xml"; grep -q "<sparkle:version>$BUILD</sparkle:version>" "$BODY"
+probe "the old feed address offers build $BUILD too, for installed copies up to 1.0.3" $?
 CODE=$(curl -s -m 15 -o "$BODY" -w '%{http_code}' "$SITE/download"); grep -q '<div id="root">' "$BODY" && [[ $CODE == 200 ]]
 probe "/download still loads the web app ($CODE)" $?
 rm -f "$HDR" "$BODY"
@@ -212,5 +216,5 @@ TAG=mac-v$VERSION
 git tag "$TAG" && git push -q origin "$TAG" || stop "tagging $TAG failed (the release is live: push the tag by hand with  git push origin $TAG)"
 ok "tagged and pushed $TAG"; note "tag: $TAG"
 
-ok "Capture $VERSION ($BUILD) is released"
+ok "SampleImages $VERSION ($BUILD) is released"
 summary OK

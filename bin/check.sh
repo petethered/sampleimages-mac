@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 source bin/lib.sh
 LOG_DIR=.build/check-logs; mkdir -p "$LOG_DIR"
 
-banner "Capture check"
+banner "SampleImages check"
 FILTER=()
 [[ "${1:-}" == "--filter" && -n "${2:-}" ]] && FILTER=(--filter "$2") && step "filter: $2"
 
