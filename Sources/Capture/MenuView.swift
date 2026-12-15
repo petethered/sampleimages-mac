@@ -88,6 +88,8 @@ struct MenuView: View {
             notice("\(held). The link in your inbox finishes it.", action: nil) {}
         } else if let message = model.shortcutUnavailable {
             notice(message, action: "Settings…") { openSettings() }
+        } else if let version = model.updater.availableVersion {
+            notice("Capture \(version) is available.", action: "Install…") { model.updater.checkForUpdates() }
         }
     }
 

@@ -28,6 +28,14 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Capture records the web address of the page you screenshot.</string>
+	<key>SUFeedURL</key>
+	<string>https://capture.sampleimages.com/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>__SPARKLE_KEY__</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 MEEZER LLC</string>
 </dict>

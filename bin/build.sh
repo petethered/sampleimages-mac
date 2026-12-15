@@ -10,7 +10,8 @@ cd "$(dirname "$0")/.."
 source bin/lib.sh
 
 IDENTITY="Developer ID Application: MEEZER LLC (9D9QLD669R)"
-VERSION="0.1.0"
+VERSION=$(tr -d '[:space:]' < VERSION)
+SPARKLE_KEY=$(tr -d '[:space:]' < Resources/sparkle-public-key.txt)
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 0)
 APP=build/Capture.app
 INSTALL=0; [[ "${1:-}" == "--install" ]] && INSTALL=1
@@ -25,19 +26,32 @@ if ! swift build -c release --arch arm64 >build/build.log 2>&1; then
     grep -E 'error:' build/build.log | head -20
     fail "release build failed, see build/build.log"; summary FAIL; exit 1
 fi
-BIN=$(swift build -c release --arch arm64 --show-bin-path)/Capture
+BINDIR=$(swift build -c release --arch arm64 --show-bin-path)
+BIN=$BINDIR/Capture
 ok "compiled $(du -h "$BIN" | cut -f1 | tr -d ' ') binary"
 
 step "assembling $APP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Capture"
-sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist >"$APP/Contents/Info.plist"
-ok "bundle assembled"
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" -e "s#__SPARKLE_KEY__#$SPARKLE_KEY#" Resources/Info.plist >"$APP/Contents/Info.plist"
+# Sparkle: copy the framework (keeping its symlinks), point the binary at Contents/Frameworks,
+# and drop the XPC services, which only sandboxed apps need.
+ditto "$BINDIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
+otool -l "$APP/Contents/MacOS/Capture" | grep -q '@executable_path/../Frameworks' \
+    || install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Capture"
+ok "bundle assembled (Sparkle $(defaults read "$PWD/$APP/Contents/Frameworks/Sparkle.framework/Resources/Info.plist" CFBundleShortVersionString 2>/dev/null) embedded)"
 
-step "signing (hardened runtime, timestamp)"
+step "signing (hardened runtime, timestamp): Sparkle's parts first, inside out"
+SPK="$APP/Contents/Frameworks/Sparkle.framework"; : >build/sign.log
+for part in "$SPK/Versions/B/Autoupdate" "$SPK/Versions/B/Updater.app" "$SPK"; do
+    if ! codesign --force --options runtime --timestamp --sign "$IDENTITY" "$part" 2>>build/sign.log; then
+        cat build/sign.log; fail "codesign failed on ${part#$APP/}"; summary FAIL; exit 1
+    fi
+done
 if ! codesign --force --options runtime --timestamp \
-        --entitlements Resources/Capture.entitlements --sign "$IDENTITY" "$APP" 2>build/sign.log; then
+        --entitlements Resources/Capture.entitlements --sign "$IDENTITY" "$APP" 2>>build/sign.log; then
     cat build/sign.log; fail "codesign failed"; summary FAIL; exit 1
 fi
 if codesign --verify --deep --strict "$APP" 2>>build/sign.log; then
@@ -47,7 +61,7 @@ else
 fi
 GATE=$(spctl -a -vv "$APP" 2>&1 | grep -E 'source=' | sed 's/^[[:space:]]*//')
 step "Gatekeeper: ${GATE:-no source line}"
-note "gatekeeper: ${GATE:-unknown} (notarization is Plan 4)"
+note "gatekeeper: ${GATE:-unknown} (bin/release.sh notarizes)"
 
 if [[ $INSTALL -eq 1 ]]; then
     step "installing to /Applications"

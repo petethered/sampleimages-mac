@@ -389,12 +389,19 @@ private struct ShortcutPane: View {
 private struct GeneralPane: View {
     let model: AppModel
     @State private var launchAtLogin = false
+    @State private var checksForUpdates = true
 
     var body: some View {
         SettingsGrid {
             SettingsRow(label: "Startup") {
                 Toggle("Open Capture at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in model.launchAtLogin = on }
+            }
+            SettingsRow(label: "Updates") {
+                Toggle("Check for updates automatically", isOn: $checksForUpdates)
+                    .onChange(of: checksForUpdates) { _, on in model.updater.automaticallyChecks = on }
+                Button("Check Now") { model.updater.checkForUpdates() }
+                Hint("You're on Capture \(model.updater.currentVersion).")
             }
             SettingsRow(label: "Your captures") {
                 Text("~/Library/Application Support/Capture").textSelection(.enabled)
@@ -404,6 +411,9 @@ private struct GeneralPane: View {
                 Hint("The newest 50 are kept on this Mac; everything is on the web.")
             }
         }
-        .onAppear { launchAtLogin = model.launchAtLogin }
+        .onAppear {
+            launchAtLogin = model.launchAtLogin
+            checksForUpdates = model.updater.automaticallyChecks
+        }
     }
 }

@@ -16,6 +16,8 @@ final class AppModel {
 
     let settings: AppSettings
     let engine: CaptureEngine
+    /// Sparkle updates (feed and key in Info.plist).
+    let updater = Updater()
     /// Nil when signed out.
     private(set) var account: Account? {
         didSet { engine.signedIn = account != nil }
