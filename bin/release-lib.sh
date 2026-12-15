@@ -16,10 +16,10 @@ appcast_xml() {
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Capture</title>
-    <link>https://capture.sampleimages.com/download</link>
+    <title>SampleImages</title>
+    <link>https://sampleimages.com/download</link>
     <item>
-      <title>Capture $(xml_escape "$version")</title>
+      <title>SampleImages $(xml_escape "$version")</title>
       <pubDate>$(xml_escape "$pubdate")</pubDate>
       <sparkle:version>$(xml_escape "$build")</sparkle:version>
       <sparkle:shortVersionString>$(xml_escape "$version")</sparkle:shortVersionString>
@@ -60,3 +60,6 @@ parse_sign_update() {
     [[ -n $sig && -n $len ]] && echo "$sig $len"
     return 0
 }
+
+# The dmg's file name for a version: SampleImages-<version>.dmg.
+dmg_name() { echo "SampleImages-$1.dmg"; }

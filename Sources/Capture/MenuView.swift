@@ -65,7 +65,7 @@ struct MenuView: View {
 
     private var header: some View {
         HStack(spacing: DesignTokens.space10) {
-            Text("Capture").font(DesignTokens.title)
+            Text("SampleImages").font(DesignTokens.title)
             Spacer()
             HStack(spacing: DesignTokens.space6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -88,7 +88,7 @@ struct MenuView: View {
         } else if let held = model.heldMessage {
             notice("\(held). The link in your inbox finishes it.", action: nil) {}
         } else if let version = model.updater.availableVersion {
-            notice("Capture \(version) is available.", action: "Install…") { model.updater.checkForUpdates() }
+            notice("SampleImages \(version) is available.", action: "Install…") { model.updater.checkForUpdates() }
         } else if let message = model.shortcutUnavailable {
             notice(message, action: "Settings…") { openSettings() }
         }
@@ -146,7 +146,7 @@ private struct DeleteConfirmation: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.deleteFailed {
-                    Text("Couldn't reach Capture to delete it. Check your connection and try again.")
+                    Text("Couldn't reach SampleImages to delete it. Check your connection and try again.")
                         .font(DesignTokens.meta)
                         .foregroundStyle(DesignTokens.destructive)
                         .fixedSize(horizontal: false, vertical: true)

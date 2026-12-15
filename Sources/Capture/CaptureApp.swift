@@ -14,7 +14,7 @@ struct CaptureApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("Capture Settings", id: "settings") {
+        Window("SampleImages Settings", id: "settings") {
             SettingsView(model: model)
         }
         .windowResizability(.contentSize)

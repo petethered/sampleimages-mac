@@ -132,7 +132,7 @@ struct CaptureEngineTests {
         h.advance(61)
         await h.upload()
         #expect(h.clipboardString == "something the user copied since")
-        #expect(h.engine.hudMessage == "Link ready in Capture")
+        #expect(h.engine.hudMessage == "Link ready in SampleImages")
     }
 
     @Test func hotkeyFailureLeavesClipboard() async {

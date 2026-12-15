@@ -7,6 +7,6 @@
   </g>
   <path d="M250 170 C 300 140, 360 140, 410 170" fill="none" stroke="#D9542B" stroke-width="5" stroke-linecap="round"/>
   <path d="M394 152 L412 171 L388 179" fill="none" stroke="#D9542B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="330" y="322" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="15" font-weight="bold" fill="#3A3734">Drag Capture to Applications</text>
+  <text x="330" y="322" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="15" font-weight="bold" fill="#3A3734">Drag SampleImages to Applications</text>
   <text x="330" y="346" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="12" fill="#6B665F">Then open it from Applications. It lives in the menu bar.</text>
 </svg>

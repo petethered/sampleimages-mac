@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds Capture.app (release, arm64) and signs it with the MEEZER Developer ID.
-# Usage: bin/build.sh [--install]   --install replaces /Applications/Capture.app and opens it.
+# Builds SampleImages.app (release, arm64) and signs it with the MEEZER Developer ID.
+# Usage: bin/build.sh [--install]   --install replaces /Applications/SampleImages.app (and any old Capture.app) and opens it.
 #
 # Every build is signed with the same identity, dev builds included: macOS ties the
 # Keychain token and the Screen Recording / Automation permissions to the signature,
@@ -13,7 +13,8 @@ IDENTITY="Developer ID Application: MEEZER LLC (9D9QLD669R)"
 VERSION=$(tr -d '[:space:]' < VERSION)
 SPARKLE_KEY=$(tr -d '[:space:]' < Resources/sparkle-public-key.txt)
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 0)
-APP=build/Capture.app
+APP=build/SampleImages.app
+# The executable inside keeps its old name, Capture: nothing outside the bundle sees it.
 INSTALL=0; [[ "${1:-}" == "--install" ]] && INSTALL=1
 
 banner "Capture build"
@@ -71,8 +72,9 @@ if [[ $INSTALL -eq 1 ]]; then
         for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -xq Capture || break; sleep 0.5; done
         pgrep -xq Capture && warn "Capture still running after quit request"
     fi
-    rm -rf /Applications/Capture.app && cp -R "$APP" /Applications/Capture.app
-    open /Applications/Capture.app
-    ok "installed and launched /Applications/Capture.app"; note "installed: /Applications/Capture.app"
+    # Builds before 1.0.4 were Capture.app; same bundle ID, so remove it rather than keep two.
+    rm -rf /Applications/Capture.app /Applications/SampleImages.app && cp -R "$APP" /Applications/SampleImages.app
+    open /Applications/SampleImages.app
+    ok "installed and launched /Applications/SampleImages.app"; note "installed: /Applications/SampleImages.app"
 fi
 summary OK

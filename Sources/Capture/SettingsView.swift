@@ -153,7 +153,7 @@ private struct AccountPane: View {
                     SettingsRow(label: "Live updates") {
                         Hint(model.liveUpdatesOn
                              ? "On: captures from your other devices appear in the menu as they're made."
-                             : "Off: they'll appear when Capture next connects.")
+                             : "Off: they'll appear when SampleImages next connects.")
                     }
                     SettingsRow(label: "") {
                         Button("Sign out") { model.signOut() }
@@ -394,14 +394,14 @@ private struct GeneralPane: View {
     var body: some View {
         SettingsGrid {
             SettingsRow(label: "Startup") {
-                Toggle("Open Capture at login", isOn: $launchAtLogin)
+                Toggle("Open SampleImages at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in model.launchAtLogin = on }
             }
             SettingsRow(label: "Updates") {
                 Toggle("Check for updates automatically", isOn: $automaticallyChecks)
                     .onChange(of: automaticallyChecks) { _, on in model.updater.automaticallyChecks = on }
                 Button("Check now…") { model.updater.checkForUpdates() }
-                Hint("You're on Capture \(model.updater.currentVersion).")
+                Hint("You're on SampleImages \(model.updater.currentVersion).")
             }
             SettingsRow(label: "Your captures") {
                 Text("~/Library/Application Support/Capture").textSelection(.enabled)

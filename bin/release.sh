@@ -36,7 +36,7 @@ done
 stop() { fail "$1"; note "stage: $STAGE"; summary FAIL; exit 1; }
 STAGE=preflight
 
-banner "Capture release"
+banner "SampleImages release"
 
 # --- 1. Preflight -------------------------------------------------------------------
 step "preflight"
@@ -51,7 +51,7 @@ ok "clean, pushed main at $(git rev-parse --short HEAD)"
 
 VERSION=$(tr -d '[:space:]' < VERSION)
 BUILD=$(git rev-list --count HEAD)
-DMG_NAME=Capture-$VERSION.dmg
+DMG_NAME=$(dmg_name "$VERSION")
 DMG_URL=$SITE/download/$DMG_NAME
 note "version: $VERSION ($BUILD)"
 
@@ -64,7 +64,7 @@ if "$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" -p "$KEY_TEST_FILE" >
 else rm -f "$KEY_TEST_FILE"; stop "no Sparkle key in the Keychain: restore it with  $SPARKLE_BIN/generate_keys --account $SPARKLE_ACCOUNT -f ../credentials/sparkle-private-key.txt"; fi
 rm -f "$KEY_TEST_FILE"
 
-[[ -e /Volumes/Capture ]] && stop "a volume named Capture is mounted: eject it (the dmg's window is laid out by volume name)"
+[[ -e /Volumes/SampleImages ]] && stop "a volume named SampleImages is mounted: eject it (the dmg's window is laid out by volume name)"
 # A dmg name is never reused: browsers and Cloudflare keep dmgs for a year, so new bytes under an
 # old name would fail Sparkle's signature check for everyone who got the cached copy.
 if ssh -i "$KEY" -o BatchMode=yes "$HOST" "test -e $DEST/$DMG_NAME" 2>/dev/null; then
@@ -87,9 +87,9 @@ STAGE=build
 step "bin/build.sh"
 BUILD_OUT=$(bin/build.sh 2>&1)
 grep -q '^result: OK' <<<"$BUILD_OUT" || { sed -n '/SUMMARY/,$p' <<<"$BUILD_OUT"; stop "build failed"; }
-BUILT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/Capture.app/Contents/Info.plist)
+BUILT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/SampleImages.app/Contents/Info.plist)
 [[ "$BUILT" == "$BUILD" ]] || stop "the app was built as build $BUILT, expected $BUILD"
-ok "built and signed build/Capture.app"
+ok "built and signed build/SampleImages.app"
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 # notarize <file> <label>: submits, waits, stops with Apple's log unless Accepted.
@@ -114,17 +114,17 @@ for i in (json.load(open(sys.argv[1])).get("issues") or [])[:10]: print("  ", i.
 
 # --- 3. Notarize and staple the app --------------------------------------------------------
 STAGE=notarize-app
-ditto -c -k --keepParent build/Capture.app "$OUT/Capture.zip"
-notarize "$OUT/Capture.zip" app
-xcrun stapler staple build/Capture.app >/dev/null 2>&1 && xcrun stapler validate build/Capture.app >/dev/null 2>&1 \
+ditto -c -k --keepParent build/SampleImages.app "$OUT/SampleImages.zip"
+notarize "$OUT/SampleImages.zip" app
+xcrun stapler staple build/SampleImages.app >/dev/null 2>&1 && xcrun stapler validate build/SampleImages.app >/dev/null 2>&1 \
     || stop "stapling the app failed"
 ok "app stapled"
-rm -f "$OUT/Capture.zip"
+rm -f "$OUT/SampleImages.zip"
 
 # --- 4. Dmg ---------------------------------------------------------------------------------------
 STAGE=dmg
 step "making $DMG_NAME (bin/make-dmg.sh: the designed window)"
-DMG_OUT=$(bin/make-dmg.sh build/Capture.app "$OUT/$DMG_NAME" 2>&1)
+DMG_OUT=$(bin/make-dmg.sh build/SampleImages.app "$OUT/$DMG_NAME" 2>&1)
 grep -q '^result: OK' <<<"$DMG_OUT" || { sed -n '/SUMMARY/,$p' <<<"$DMG_OUT"; stop "making the dmg failed"; }
 codesign --sign "$IDENTITY" --timestamp "$OUT/$DMG_NAME" 2>"$OUT/sign.err" || { cat "$OUT/sign.err"; stop "signing the dmg failed"; }
 ok "$DMG_NAME made and signed ($(du -h "$OUT/$DMG_NAME" | cut -f1 | tr -d ' '))"
@@ -140,11 +140,11 @@ ok "dmg stapled"
 STAGE=gatekeeper
 step "Gatekeeper checks"
 gk() { spctl -a -vv "$@" 2>&1 | grep -o 'source=.*' | head -1; }
-APP_GK=$(gk build/Capture.app); DMG_GK=$(gk -t install "$OUT/$DMG_NAME")
+APP_GK=$(gk build/SampleImages.app); DMG_GK=$(gk -t install "$OUT/$DMG_NAME")
 QDIR=$(mktemp -d); cp "$OUT/$DMG_NAME" "$QDIR/q.dmg"
 xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$QDIR/q.dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$QDIR/mnt" "$QDIR/q.dmg" >/dev/null 2>&1 || stop "couldn't mount the quarantined dmg"
-Q_GK=$(gk "$QDIR/mnt/Capture.app")
+Q_GK=$(gk "$QDIR/mnt/SampleImages.app")
 hdiutil detach "$QDIR/mnt" >/dev/null 2>&1; rm -rf "$QDIR"
 for pair in "app:$APP_GK" "dmg:$DMG_GK" "downloaded app:$Q_GK"; do
     what=${pair%%:*}; result=${pair#*:}

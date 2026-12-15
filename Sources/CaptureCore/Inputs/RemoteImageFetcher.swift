@@ -47,7 +47,7 @@ public struct RemoteImageFetcher: RemoteImageFetching {
         let session = URLSession(configuration: config, delegate: guardian, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
-        request.setValue("Capture/1.0 (+https://capture.sampleimages.com)", forHTTPHeaderField: "User-Agent")
+        request.setValue("SampleImages/1.0 (+https://sampleimages.com)", forHTTPHeaderField: "User-Agent")
         request.setValue("image/*", forHTTPHeaderField: "Accept")
         let bytes: URLSession.AsyncBytes
         let response: URLResponse

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Capture</string>
+	<string>SampleImages</string>
 	<key>CFBundleExecutable</key>
 	<string>Capture</string>
 	<key>CFBundleIconFile</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Capture</string>
+	<string>SampleImages</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -29,9 +29,9 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Capture records the web address of the page you screenshot.</string>
+	<string>SampleImages records the web address of the page you screenshot.</string>
 	<key>SUFeedURL</key>
-	<string>https://capture.sampleimages.com/download/appcast.xml</string>
+	<string>https://sampleimages.com/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>__SPARKLE_KEY__</string>
 	<key>SUEnableAutomaticChecks</key>

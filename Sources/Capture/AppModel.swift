@@ -152,7 +152,7 @@ final class AppModel {
         Task {
             guard let file = await interactive.capture() else {
                 if !CGPreflightScreenCaptureAccess() {
-                    engine.announce("Allow Capture in System Settings → Privacy & Security → Screen Recording")
+                    engine.announce("Allow SampleImages in System Settings → Privacy & Security → Screen Recording")
                     NSWorkspace.shared.open(Self.screenRecordingSettings)
                 }
                 return

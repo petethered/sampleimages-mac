@@ -12,7 +12,7 @@ fail_test() { FAILED=$((FAILED + 1)); echo "FAIL: $*"; }
 check() { local name=$1; shift; if "$@"; then pass; else fail_test "$name"; fi; }
 contains() { [[ "$1" == *"$2"* ]]; }
 
-URL=https://capture.sampleimages.com/download/Capture-1.0.0.dmg
+URL=https://sampleimages.com/download/SampleImages-1.0.0.dmg
 XML=$(appcast_xml 1.0.0 412 "$URL" 5242880 'SIG==' 14.0 'Mon, 14 Dec 2026 12:00:00 +0000' 'Fixes & <tweaks>')
 
 check "appcast is well-formed XML" bash -c 'xmllint --noout - <<<"$1"' _ "$XML"
@@ -20,6 +20,10 @@ check "appcast has the build as sparkle:version" contains "$XML" '<sparkle:versi
 check "appcast has the short version" contains "$XML" '<sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>'
 check "appcast has the minimum system version" contains "$XML" '<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>'
 check "appcast enclosure carries the signature, length and url" contains "$XML" "url=\"$URL\" length=\"5242880\" type=\"application/octet-stream\" sparkle:edSignature=\"SIG==\""
+check "appcast is titled SampleImages" contains "$XML" '<title>SampleImages</title>'
+check "appcast item is titled SampleImages <version>" contains "$XML" '<title>SampleImages 1.0.0</title>'
+check "appcast links to the download page on sampleimages.com" contains "$XML" '<link>https://sampleimages.com/download</link>'
+check "the dmg is named SampleImages-<version>.dmg" [ "$(dmg_name 1.0.4)" = SampleImages-1.0.4.dmg ]
 check "appcast escapes the notes" contains "$XML" '<p>Fixes &amp; &lt;tweaks&gt;</p>'
 
 check "manifest has exactly the five fields, typed" bash -c '

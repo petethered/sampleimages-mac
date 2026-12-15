@@ -11,7 +11,7 @@ struct AppSettingsTests {
     @Test func defaultsAreSpecValues() {
         let s = AppSettings(defaults: freshDefaults())
         #expect(s.apiBase == URL(string: "https://api.sampleimages.com")!)
-        #expect(s.webBase == URL(string: "https://capture.sampleimages.com")!)
+        #expect(s.webBase == URL(string: "https://sampleimages.com")!)
         #expect(s.paused == false)
         #expect(s.controlShift4Copies == .defaultLink)
         #expect(s.folderWatch == .auto)
