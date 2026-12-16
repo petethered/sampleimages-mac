@@ -39,6 +39,24 @@ enum Fixtures {
         return ctx.makeImage()!
     }
 
+    /// Black text on white at several heights; each `top` is the text's distance from the image's top edge.
+    static func textAt(_ lines: [(String, top: Int)], width: Int, height: Int) -> CGImage {
+        let ctx = context(width, height)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateWithName("Menlo" as CFString, 48, nil)
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 0, green: 0, blue: 0, alpha: 1),
+        ]
+        for (string, top) in lines {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attrs))
+            ctx.textPosition = CGPoint(x: 40, y: height - top - 40)
+            CTLineDraw(line, ctx)
+        }
+        return ctx.makeImage()!
+    }
+
     /// Random pixels: compresses badly, so it's the worst case for the size cap.
     static func noise(width: Int, height: Int) -> CGImage {
         let ctx = context(width, height)
