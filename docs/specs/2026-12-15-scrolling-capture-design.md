@@ -58,7 +58,7 @@ Pete saw CleanShot X's scrolling capture and wants it in SampleImages: pick an a
 2. **Pick the area.** A full-screen dimmed overlay on the display under the pointer, with a crosshair; drag a rectangle. Esc cancels. The area stays on one display.
 3. **Scroll.** The overlay dims everything except the area and draws a thin border around it, and **lets scrolls and clicks through to the app underneath** inside the area. A small panel beside the area shows the live preview (the stitched image so far, scaled down), the height so far, and Done and Cancel. The app's own windows (overlay, border, panel) are excluded from what ScreenCaptureKit captures.
 4. **Stitch.** Frames of the area arrive from ScreenCaptureKit several times a second. Each new frame is compared with the last one accepted. If its content moved up, the rows that are new are appended. Rows that don't move between frames at the top and bottom of the area (a sticky header, toolbar or composer) are kept once, not repeated. Frames that moved down (you scrolled back) or didn't move are ignored. If a frame can't be matched to the last one (you scrolled further than the area's height between frames), the stitcher keeps what it has and the preview marks a gap. Scrolling back up until a frame matches again clears it.
-5. **Finish.** Done (a click, or Return when the panel has focus) ends it; Esc cancels at any time. With a gap still showing, Done says so and asks whether to keep what's above the gap or keep scrolling. The stitched image (PNG; JPEG if the PNG would be over 25 MB) goes into the existing ⌃⇧4 path (`ingestFile`, the same source and kind as a ⌃⇧4 screenshot): OCR, tags, upload, link on the clipboard, notice, Latest card.
+5. **Finish.** Done (a click, or Return when the panel has focus) ends it; Esc cancels at any time. With a gap still showing, Done says so and asks whether to keep what's captured so far or keep scrolling. The stitched image (PNG; JPEG if the PNG would be over 25 MB) goes into the existing ⌃⇧4 path (`ingestFile`, the same source and kind as a ⌃⇧4 screenshot): OCR, tags, upload, link on the clipboard, notice, Latest card.
 6. **Limits.** At 20,000 px tall (less for very wide areas, to stay under 50 MP) the capture stops growing, and the panel says "Reached the longest capture SampleImages can upload: click Done to upload it".
 
 **Where the code goes:** the stitcher is pure image logic in `CaptureCore` (no ScreenCaptureKit, no UI) so it's unit-tested on synthetic frames. ScreenCaptureKit, the overlay and the panel live in the app target.
@@ -76,3 +76,9 @@ Pete saw CleanShot X's scrolling capture and wants it in SampleImages: pick an a
 
 - **Stitcher unit tests** on synthetic frames: a steady scroll gives an exact image; a sticky header and footer appear once; scrolling back up and down adds nothing twice; a jump bigger than the area reports a gap; identical frames add nothing; the 20,000 px cap stops growth.
 - **Live checks** (Pete's Mac, the test account): a long web page in Safari or Chrome, a long chat, and a code file in an editor, each compared by eye with the page. Plus Esc at every step, and ⌃⇧4 still working.
+
+## Changed after the first live run (1.0.6, Pete, 2026-12-15)
+
+- **Scrolling up works too.** The image grows at whichever end new content appears: start at the bottom of a chat and scroll up, or scroll down, back and on past the start. A sticky header and footer still appear once. (Replaces "frames that moved down are ignored": moving over what's already captured adds nothing.)
+- **The preview shows the whole image**, shrunk to fit a preview about as tall as the area (280–720 pt), not just its bottom.
+

@@ -9,10 +9,12 @@ final class ScrollingState {
     /// Pixels stitched so far.
     var height = 0
     var hasGap = false
+    /// The gap is at the top (the last move was upward).
+    var gapAtTop = false
     var reachedLimit = false
     /// The content has moved at least once.
     var moved = false
-    /// The bottom of the stitched image.
+    /// The whole stitched image so far, shrunk.
     var preview: CGImage?
     var finishing = false
 }
@@ -23,6 +25,8 @@ final class ScrollingState {
 struct ScrollingPanelView: View {
     let state: ScrollingState
     let scale: CGFloat
+    /// Tall enough to show a long capture usefully: about the area's height.
+    let previewHeight: CGFloat
     let onDone: () -> Void
     let onCancel: () -> Void
 
@@ -66,19 +70,21 @@ struct ScrollingPanelView: View {
     private var note: (text: String, problem: Bool)? {
         if state.finishing { return ("Finishing…", false) }
         if state.reachedLimit { return (Self.limitMessage, false) }
-        if state.hasGap { return ("Scrolled too far: scroll back up to the end of the preview", true) }
+        if state.hasGap { return ("Scrolled too far: scroll back to where the preview ends", true) }
         if !state.moved { return ("Scroll the area to capture more", false) }
         return nil
     }
 
     private var preview: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: state.gapAtTop ? .top : .bottom) {
             RoundedRectangle(cornerRadius: DesignTokens.radiusControl).fill(DesignTokens.control)
             if let image = state.preview {
+                // The whole image, shrunk to fit: it gets narrower as it gets taller.
                 Image(decorative: image, scale: scale)
                     .resizable()
+                    .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if state.hasGap {
                 // Where the next part should join: the user scrolls back until this clears.
@@ -88,7 +94,7 @@ struct ScrollingPanelView: View {
                     .frame(height: DesignTokens.scrollingBorder)
             }
         }
-        .frame(height: DesignTokens.scrollingPreviewHeight)
+        .frame(height: previewHeight)
         .clipShape(.rect(cornerRadius: DesignTokens.radiusControl))
     }
 }

@@ -48,7 +48,9 @@ enum DesignTokens {
 
     // Scrolling capture
     static let scrollingPanelWidth: CGFloat = 232
-    static let scrollingPreviewHeight: CGFloat = 280
+    /// The preview is about as tall as the area, within these bounds.
+    static let scrollingPreviewMin: CGFloat = 280
+    static let scrollingPreviewMax: CGFloat = 720
     /// Room for the longest panel note, so the panel never changes size while you scroll.
     static let scrollingNoteHeight: CGFloat = 48
     /// How dark the overlays make everything outside the area (black at this opacity).

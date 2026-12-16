@@ -136,6 +136,7 @@ final class ScrollingCapture: NSObject {
                     MainActor.assumeIsolated {
                         state.height = snapshot.height
                         state.hasGap = snapshot.hasGap
+                        state.gapAtTop = snapshot.gapAtTop
                         state.reachedLimit = snapshot.reachedLimit
                         state.moved = state.moved || snapshot.moved
                         state.preview = snapshot.preview.image
@@ -175,7 +176,10 @@ final class ScrollingCapture: NSObject {
     }
 
     private func showPanel(beside area: CGRect, on screen: NSScreen) {
-        let view = ScrollingPanelView(state: state, scale: screen.backingScaleFactor,
+        // Leave room for the title, the note and the buttons (about 140 pt) within the screen.
+        let previewHeight = min(max(area.height - 140, DesignTokens.scrollingPreviewMin),
+                                DesignTokens.scrollingPreviewMax, screen.visibleFrame.height - 180)
+        let view = ScrollingPanelView(state: state, scale: screen.backingScaleFactor, previewHeight: previewHeight,
                                       onDone: { [weak self] in self?.done() },
                                       onCancel: { [weak self] in self?.cancel() })
         let host = NSHostingView(rootView: view)
@@ -241,13 +245,13 @@ final class ScrollingCapture: NSObject {
         }
     }
 
-    /// True to finish with what's above the gap, false to keep scrolling.
+    /// True to finish with what's captured so far, false to keep scrolling.
     private func confirmKeepingAboveGap() -> Bool {
         let alert = NSAlert()
         alert.messageText = "The capture has a gap"
-        alert.informativeText = "You scrolled further than the area between two frames. Scroll back up to fill it, or keep only the part above the gap."
+        alert.informativeText = "You scrolled further than the area between two frames. Scroll back to where the preview ends to fill it, or keep what's captured so far."
         alert.addButton(withTitle: "Keep scrolling")
-        alert.addButton(withTitle: "Keep the part above the gap")
+        alert.addButton(withTitle: "Keep what's captured")
         NSApp.activate()
         alertShowing = true
         let keep = alert.runModal() == .alertSecondButtonReturn

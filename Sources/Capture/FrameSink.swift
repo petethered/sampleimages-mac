@@ -12,6 +12,7 @@ struct SendableImage: @unchecked Sendable {
 struct StitchSnapshot: Sendable {
     let height: Int
     let hasGap: Bool
+    let gapAtTop: Bool
     let reachedLimit: Bool
     let moved: Bool
     let preview: SendableImage
@@ -25,9 +26,11 @@ final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
     private var stitcher: Stitcher?
     private var lastPublished = Date.distantPast
     private var moved = false
+    private var refreshScheduled = false
     /// Preview refreshes at most this often (gap and limit changes go at once).
     static let publishInterval: TimeInterval = 0.125
-    static let previewRows = 600
+    /// The preview's pixel width: the whole image is shrunk to fit it.
+    static let previewWidth = 400
 
     init(publish: @escaping @Sendable (StitchSnapshot) -> Void) {
         self.publish = publish
@@ -41,15 +44,30 @@ final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
         let hadGap = stitcher.hasGap, wasLimited = stitcher.reachedLimit
         let outcome = stitcher.add(frame)
         switch outcome {
-        case .appended, .scrolledBack: moved = true
+        case .appended, .alreadyCaptured: moved = true
         default: break
         }
         let now = Date()
         let urgent = outcome == .started || hadGap != stitcher.hasGap || wasLimited != stitcher.reachedLimit
-        guard urgent || now.timeIntervalSince(lastPublished) >= Self.publishInterval else { return }
-        lastPublished = now
-        publish(StitchSnapshot(height: stitcher.height, hasGap: stitcher.hasGap, reachedLimit: stitcher.reachedLimit,
-                               moved: moved, preview: SendableImage(image: stitcher.tail(rows: Self.previewRows))))
+        guard urgent || now.timeIntervalSince(lastPublished) >= Self.publishInterval else {
+            // Frames stop when the scrolling does: make sure the last one reaches the panel.
+            if !refreshScheduled {
+                refreshScheduled = true
+                queue.asyncAfter(deadline: .now() + Self.publishInterval) { [self] in
+                    refreshScheduled = false
+                    sendSnapshot(stitcher)
+                }
+            }
+            return
+        }
+        sendSnapshot(stitcher)
+    }
+
+    private func sendSnapshot(_ stitcher: Stitcher) {
+        lastPublished = Date()
+        publish(StitchSnapshot(height: stitcher.height, hasGap: stitcher.hasGap, gapAtTop: stitcher.gapAtTop,
+                               reachedLimit: stitcher.reachedLimit, moved: moved,
+                               preview: SendableImage(image: stitcher.preview(maxWidth: Self.previewWidth))))
     }
 
     /// The stitched PNG, made on the stitching queue after the last frame.

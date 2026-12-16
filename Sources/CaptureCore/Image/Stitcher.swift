@@ -19,28 +19,27 @@ public struct StitchFrame: Sendable {
 public enum StitchOutcome: Equatable, Sendable {
     /// The first frame.
     case started
-    /// The content moved up by this many rows, which were added.
+    /// The image grew by this many rows (new content below, or above when scrolling up).
     case appended(Int)
     /// Nothing moved (or something changed in place, like a blinking caret).
     case unchanged
-    /// The content moved down: already captured, so nothing is added.
-    case scrolledBack
+    /// The content moved, but only over what's already captured.
+    case alreadyCaptured
     /// The frame doesn't overlap the last one: scrolled further than the area between frames.
     case lost
     /// The image is as tall as an upload may be; nothing more is added.
     case reachedLimit
 }
 
-/// Stitches frames of a scrolling area into one tall image.
+/// Stitches frames of a scrolling area into one tall image, growing it down or up.
 ///
 /// Each frame is matched to the last accepted one by row hashes: rows that moved vote for how far
-/// they moved, and the winning offset must then line up across the whole overlap. Bottom rows that
-/// didn't move with the content (a sticky footer or composer, even a translucent one) are kept
-/// once, below the content, and the new rows go above them. Sticky rows at the top stay where the
-/// first frame put them, since content is only ever added at the bottom.
+/// they moved, and the winning offset must then line up across the whole overlap.
 ///
-/// The output is `body + footer`: `body` holds the content up to the last accepted frame's row
-/// `height - footerRows`, and `footer` is that frame's bottom `footerRows` rows.
+/// At the first move the frame's chrome is fixed: the top and bottom rows that don't move with
+/// the content (a sticky header, a composer, even a translucent one). The output is
+/// `header + body + footer`, where the body is content only, and the header and footer are the
+/// latest frame's. `shift` places the last frame over the body: frame row r is body row r + shift.
 public final class Stitcher {
     static let maxSide = 20_000
     static let maxPixels = 50_000_000
@@ -50,7 +49,8 @@ public final class Stitcher {
     static let minAgreement = 0.5
     /// Of the rows with something in them, this share must line up at the chosen offset.
     static let minOverlapAgreement = 0.8
-    /// Up to this share of the rows with something in them may change without any movement before the frame counts as lost.
+    /// Up to this share of the rows with something in them may change without any movement
+    /// before the frame counts as lost.
     static let inPlaceShare = 0.25
 
     /// The tallest image an upload may be at this width (20,000 px, or less to stay under 50 MP).
@@ -63,14 +63,26 @@ public final class Stitcher {
     let maxHeight: Int
     public private(set) var hasGap = false
     public private(set) var reachedLimit = false
+    /// Which end the gap is at: the top when the last move was upward.
+    public private(set) var gapAtTop = false
 
     private let rowBytes: Int
-    private var body: [UInt8] = []
-    private var footer: [UInt8] = []
-    private var footerRows = 0
+    /// The first frame, held as it is until the first move shows what's chrome and what's content.
+    private var first: StitchFrame?
+    private var chrome: (header: Int, footer: Int)?
+    private var headerPixels: [UInt8] = []
+    private var footerPixels: [UInt8] = []
+    /// Content added above the start, as blocks in the order they were added (nearest first).
+    private var above: [[UInt8]] = []
+    private var aboveRows = 0
+    /// Content from the start down.
+    private var below: [UInt8] = []
+    private var shift = 0
     private var last: StitchFrame?
     private var lastHashes: [UInt64] = []
     private var lastUniform: [Bool] = []
+    private var movedUp = false
+    private var preview = PreviewStrip()
 
     public init(width: Int, height: Int) {
         self.width = width
@@ -79,9 +91,19 @@ public final class Stitcher {
         maxHeight = Self.maxHeight(forWidth: width)
     }
 
-    public var height: Int { (body.count + footer.count) / max(rowBytes, 1) }
+    private var bodyRows: Int { aboveRows + below.count / max(rowBytes, 1) }
+
+    public var height: Int {
+        if first != nil { return frameHeight }
+        guard let chrome else { return 0 }
+        return chrome.header + bodyRows + chrome.footer
+    }
+
     /// The stitched rows (tests compare them; the app uses `pngData`).
-    var pixels: [UInt8] { body + footer }
+    var pixels: [UInt8] {
+        if let first { return first.pixels }
+        return headerPixels + above.reversed().flatMap { $0 } + below + footerPixels
+    }
 
     @discardableResult
     public func add(_ frame: StitchFrame) -> StitchOutcome {
@@ -90,11 +112,8 @@ public final class Stitcher {
         let hashes = rowHashes(frame)
         let uniform = (0..<frameHeight).map { isUniform(frame, row: $0) }
         guard last != nil else {
+            first = frame
             accept(frame, hashes: hashes, uniform: uniform)
-            // Reserved once: large allocations are mapped lazily, and growing by copying a
-            // 200 MB array mid-scroll would stall the stitching queue and drop frames.
-            body.reserveCapacity(maxHeight * rowBytes)
-            body.append(contentsOf: frame.pixels.prefix(min(frameHeight, maxHeight) * rowBytes))
             if frameHeight >= maxHeight { reachedLimit = true }
             return .started
         }
@@ -102,7 +121,7 @@ public final class Stitcher {
         let isStatic = (0..<h).map { hashes[$0] == lastHashes[$0] }
         if !isStatic.contains(false) { return .unchanged }
 
-        guard let (d, f) = placement(hashes, uniform: uniform, isStatic: isStatic) else {
+        guard let (d, found) = placement(hashes, uniform: uniform, isStatic: isStatic) else {
             // Count only rows with something in them (in either frame): on a mostly blank page,
             // blank rows match anywhere and would hide that the content has gone.
             var informative = 0, changed = 0
@@ -111,39 +130,70 @@ public final class Stitcher {
                 if !isStatic[i] { changed += 1 }
             }
             if Double(changed) <= Self.inPlaceShare * Double(max(informative, 1)) { return .unchanged }
-            hasGap = true
-            return .lost
-        }
-        if d < 0 {
-            hasGap = false
-            return .scrolledBack
+            return gap()
         }
 
-        let edge = max(f, footerRows)
-        let start = h - edge - d
-        guard start >= 0 else {
-            hasGap = true
-            return .lost
+        if let pending = first {
+            // The first move: from here on the chrome is fixed, and the body is content only.
+            chrome = found
+            first = nil
+            headerPixels = rows(pending, 0 ..< found.header)
+            footerPixels = rows(pending, (h - found.footer) ..< h)
+            below = rows(pending, found.header ..< (h - found.footer))
+            shift = -found.header
+            preview.reset(width: width, maxWidth: previewWidth)
+            preview.addBelow(below, rowBytes: rowBytes)
         }
-        hasGap = false
+        guard let chrome else { return gap() }
+
+        let s = shift + d
+        let top = chrome.header + s, bottom = h - chrome.footer + s
+        let room = maxHeight - height
         let heightBefore = height
-
-        // Rows that turned out to be footer were counted as content: take them back off.
-        body.removeLast(min((edge - footerRows) * rowBytes, body.count))
-        let before = body.count / rowBytes
-        let newRows = h - f - start
-        let take = max(0, min(newRows, maxHeight - before - f))
-        frame.pixels.withUnsafeBufferPointer { px in
-            body.append(contentsOf: px[(start * rowBytes) ..< ((start + take) * rowBytes)])
-            footer = Array(px[((h - f) * rowBytes) ..< (h * rowBytes)])
+        var limited = false
+        if bottom > bodyRows {
+            let start = bodyRows - s
+            guard start >= chrome.header else { return gap() }
+            let take = min(bottom - bodyRows, room)
+            limited = take < bottom - bodyRows
+            let added = rows(frame, start ..< (start + take))
+            below += added
+            preview.addBelow(added, rowBytes: rowBytes)
         }
-        footerRows = f
+        var newShift = s
+        if top < 0 {
+            let end = -s
+            guard end <= h - chrome.footer else { return gap() }
+            let take = min(end - chrome.header, room)
+            limited = limited || take < end - chrome.header
+            let added = rows(frame, (end - take) ..< end)
+            above.append(added)
+            aboveRows += take
+            newShift += take
+            preview.addAbove(added, rowBytes: rowBytes)
+        }
+        shift = newShift
+        headerPixels = rows(frame, 0 ..< chrome.header)
+        footerPixels = rows(frame, (h - chrome.footer) ..< h)
+        hasGap = false
+        movedUp = d < 0
         accept(frame, hashes: hashes, uniform: uniform)
-        if take < newRows || height >= maxHeight {
+        if limited || height >= maxHeight {
             reachedLimit = true
             return .reachedLimit
         }
-        return .appended(height - heightBefore)
+        let grew = height - heightBefore
+        return grew > 0 ? .appended(grew) : .alreadyCaptured
+    }
+
+    private func gap() -> StitchOutcome {
+        hasGap = true
+        gapAtTop = movedUp
+        return .lost
+    }
+
+    private func rows(_ frame: StitchFrame, _ range: Range<Int>) -> [UInt8] {
+        Array(frame.pixels[(range.lowerBound * rowBytes) ..< (range.upperBound * rowBytes)])
     }
 
     private func accept(_ frame: StitchFrame, hashes: [UInt64], uniform: [Bool]) {
@@ -152,49 +202,60 @@ public final class Stitcher {
         lastUniform = uniform
     }
 
-    /// How far the content moved up (negative: down) and how many bottom rows are a footer, or nil
-    /// when the frame can't be placed. Rows that moved vote for an offset; the winner must then
-    /// agree with the last frame across the whole overlap, so one repeated element can't place it.
-    private func placement(_ hashes: [UInt64], uniform: [Bool], isStatic: [Bool]) -> (offset: Int, footer: Int)? {
+    /// How far the content moved up (negative: down) and the chrome, or nil when the frame can't be
+    /// placed. Rows that moved vote for an offset; the winner must then agree with the last frame
+    /// across the whole overlap, so one repeated element can't place it.
+    private func placement(_ hashes: [UInt64], uniform: [Bool], isStatic: [Bool]) -> (Int, (header: Int, footer: Int))? {
         let h = frameHeight
         var positions: [UInt64: [Int]] = [:]
         for (j, hash) in lastHashes.enumerated() { positions[hash, default: []].append(j) }
+        // Once the chrome is known, only content counts: a row that lands in the header or the
+        // footer can never match, and counting it would drown a long move's real votes.
+        let content = chrome.map { $0.header ..< (h - $0.footer) } ?? 0 ..< h
         var eligible: [Int] = []
         var votes: [Int: Int] = [:]
-        for i in 0..<h where !isStatic[i] && !uniform[i] {
+        for i in content where !isStatic[i] && !uniform[i] {
             guard let found = positions[hashes[i]] else {
                 eligible.append(i)
                 continue
             }
             guard found.count <= Self.maxRepeats else { continue }
             eligible.append(i)
-            for j in found where j != i { votes[j - i, default: 0] += 1 }
+            for j in found where j != i && content.contains(j) { votes[j - i, default: 0] += 1 }
         }
         let ranked = votes.sorted { $0.value != $1.value ? $0.value > $1.value : abs($0.key) < abs($1.key) }
         for (d, count) in ranked {
             guard count >= Self.minVotes else { return nil }
-            let candidates = eligible.lazy.filter { $0 + d >= 0 && $0 + d < h }.count
+            let candidates = eligible.lazy.filter { content.contains($0 + d) }.count
             guard Double(count) >= Self.minAgreement * Double(max(candidates, 1)) else { continue }
-            let f = d > 0 ? footerRows(movedBy: d, hashes) : 0
-            if overlapAgrees(d, footer: f, hashes, uniform: uniform, isStatic: isStatic) { return (d, f) }
+            let found = chrome ?? measureChrome(d, hashes)
+            guard found.header + found.footer + abs(d) < h else { continue }
+            if overlapAgrees(d, found, hashes, uniform: uniform, isStatic: isStatic) { return (d, found) }
         }
         return nil
     }
 
-    /// The last frame's bottom rows that didn't move up with the content: a sticky footer, opaque
-    /// or translucent (its rows change as content passes under it), or a fade above a composer.
-    private func footerRows(movedBy d: Int, _ hashes: [UInt64]) -> Int {
-        var f = 0
-        while frameHeight - 1 - f - d >= 0, lastHashes[frameHeight - 1 - f] != hashes[frameHeight - 1 - f - d] { f += 1 }
-        return f
+    /// The rows at the top and bottom that didn't move with the content: pairs of rows that should
+    /// match at offset `d` (frame row i, last row i + d) but don't, counted in from each end.
+    private func measureChrome(_ d: Int, _ hashes: [UInt64]) -> (header: Int, footer: Int) {
+        let h = frameHeight
+        var header = 0
+        var i = max(0, -d)
+        while i < h, i + d < h, hashes[i] != lastHashes[i + d] { header += 1; i += 1 }
+        var footer = 0
+        i = min(h, h - d) - 1
+        while i >= 0, i + d >= 0, hashes[i] != lastHashes[i + d] { footer += 1; i -= 1 }
+        return (header, footer)
     }
 
-    /// Whether the frame, shifted by `d`, matches the last one wherever either has something in it,
-    /// leaving out rows that didn't move (a sticky header) and the footer.
-    private func overlapAgrees(_ d: Int, footer f: Int, _ hashes: [UInt64], uniform: [Bool], isStatic: [Bool]) -> Bool {
+    /// Whether the frame, shifted by `d`, matches the last one wherever either has something in
+    /// it, inside the content (between the chrome) and leaving out rows that didn't move.
+    private func overlapAgrees(_ d: Int, _ chrome: (header: Int, footer: Int), _ hashes: [UInt64],
+                               uniform: [Bool], isStatic: [Bool]) -> Bool {
         let h = frameHeight
+        let content = chrome.header ..< (h - chrome.footer)
         var agree = 0, disagree = 0
-        for i in max(0, -d) ..< max(max(0, -d), h - f - max(d, 0)) where !isStatic[i] && (!uniform[i] || !lastUniform[i + d]) {
+        for i in content where content.contains(i + d) && !isStatic[i] && (!uniform[i] || !lastUniform[i + d]) {
             if hashes[i] == lastHashes[i + d] { agree += 1 } else { disagree += 1 }
         }
         return agree >= Self.minVotes && Double(agree) >= Self.minOverlapAgreement * Double(agree + disagree)
@@ -233,12 +294,18 @@ public final class Stitcher {
         }
     }
 
-    /// The whole stitched image. Frames from ScreenCaptureKit are BGRA, the default.
+    /// The whole stitched image. Frames from ScreenCaptureKit are BGRA.
     func image() -> CGImage? {
-        // One copy into Data (not body + footer, then Data): the image can be 200 MB.
-        var data = Data(capacity: body.count + footer.count)
-        data.append(contentsOf: body)
-        data.append(contentsOf: footer)
+        // One copy into Data: the image can be 200 MB.
+        var data = Data(capacity: height * rowBytes)
+        if let first {
+            data.append(contentsOf: first.pixels)
+        } else {
+            data.append(contentsOf: headerPixels)
+            for block in above.reversed() { data.append(contentsOf: block) }
+            data.append(contentsOf: below)
+            data.append(contentsOf: footerPixels)
+        }
         return Self.makeImage(data, width: width, height: height)
     }
 
@@ -248,13 +315,32 @@ public final class Stitcher {
         image().flatMap { ImageNormalizer.encode($0, as: .png) }
     }
 
-    /// The bottom `rows` rows, for the live preview.
-    public func tail(rows: Int) -> CGImage? {
-        let n = min(rows, height)
-        // Only the last rows are copied: the whole image can be 200 MB.
-        let fromBody = max(0, n * rowBytes - footer.count)
-        let bytes = Array(body.suffix(fromBody)) + footer.suffix(n * rowBytes)
-        return Self.makeImage(Data(bytes), width: width, height: n)
+    private var previewWidth = 240
+
+    /// The whole image so far, shrunk by a whole factor to at most `maxWidth` pixels wide. Kept up
+    /// to date as rows are added, so it costs little however tall the image is.
+    public func preview(maxWidth: Int) -> CGImage? {
+        if maxWidth != previewWidth {
+            previewWidth = maxWidth
+            if first == nil { rebuildPreview() }
+        }
+        let shrink = PreviewStrip.factor(width: width, maxWidth: maxWidth)
+        let outWidth = width / shrink
+        if let first {
+            let small = PreviewStrip.shrink(first.pixels, width: width, rows: frameHeight, by: shrink)
+            return Self.makeImage(Data(small), width: outWidth, height: small.count / (outWidth * 4))
+        }
+        guard let chrome else { return nil }
+        let top = PreviewStrip.shrink(headerPixels, width: width, rows: chrome.header, by: shrink)
+        let bottom = PreviewStrip.shrink(footerPixels, width: width, rows: chrome.footer, by: shrink)
+        let all = top + preview.pixels + bottom
+        return Self.makeImage(Data(all), width: outWidth, height: all.count / max(outWidth * 4, 1))
+    }
+
+    private func rebuildPreview() {
+        preview.reset(width: width, maxWidth: previewWidth)
+        for block in above.reversed() { preview.addBelow(block, rowBytes: rowBytes) }
+        preview.addBelow(below, rowBytes: rowBytes)
     }
 
     /// BGRA with the alpha byte ignored (screen frames are opaque), so the PNG has no alpha channel.
@@ -265,5 +351,76 @@ public final class Stitcher {
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: bgra, provider: provider,
                        decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
+
+/// The body shrunk by a whole factor, kept in step as rows are added above or below. Rows wait
+/// at each end until there are enough to make a whole shrunk row.
+struct PreviewStrip {
+    private var factor = 1
+    private var width = 0
+    private var aboveBlocks: [[UInt8]] = []
+    private var belowPixels: [UInt8] = []
+    private var pendingAbove: [UInt8] = []
+    private var pendingBelow: [UInt8] = []
+
+    static func factor(width: Int, maxWidth: Int) -> Int {
+        max(1, (width + maxWidth - 1) / max(maxWidth, 1))
+    }
+
+    var pixels: [UInt8] { aboveBlocks.reversed().flatMap { $0 } + belowPixels }
+
+    mutating func reset(width: Int, maxWidth: Int) {
+        self = PreviewStrip()
+        self.width = width
+        factor = Self.factor(width: width, maxWidth: maxWidth)
+    }
+
+    mutating func addBelow(_ rows: [UInt8], rowBytes: Int) {
+        pendingBelow += rows
+        let whole = (pendingBelow.count / rowBytes) / factor * factor
+        guard whole > 0 else { return }
+        belowPixels += Self.shrink(Array(pendingBelow.prefix(whole * rowBytes)), width: width, rows: whole, by: factor)
+        pendingBelow.removeFirst(whole * rowBytes)
+    }
+
+    mutating func addAbove(_ rows: [UInt8], rowBytes: Int) {
+        pendingAbove = rows + pendingAbove
+        let count = pendingAbove.count / rowBytes
+        let whole = count / factor * factor
+        guard whole > 0 else { return }
+        // The rows nearest what's already shrunk are the bottom ones.
+        let keep = (count - whole) * rowBytes
+        aboveBlocks.append(Self.shrink(Array(pendingAbove.suffix(whole * rowBytes)), width: width, rows: whole, by: factor))
+        pendingAbove.removeLast(whole * rowBytes)
+        precondition(pendingAbove.count == keep)
+    }
+
+    /// Averages each `by` × `by` block of BGRA pixels; leftover rows and columns are dropped.
+    static func shrink(_ pixels: [UInt8], width: Int, rows: Int, by k: Int) -> [UInt8] {
+        let outW = width / k, outH = rows / k
+        guard outW > 0, outH > 0 else { return [] }
+        if k == 1 { return Array(pixels.prefix(outH * width * 4)) }
+        var out = [UInt8](repeating: 0, count: outW * outH * 4)
+        let area = k * k
+        pixels.withUnsafeBufferPointer { src in
+            out.withUnsafeMutableBufferPointer { dst in
+                for y in 0..<outH {
+                    for x in 0..<outW {
+                        var b = 0, g = 0, r = 0
+                        for dy in 0..<k {
+                            var p = ((y * k + dy) * width + x * k) * 4
+                            for _ in 0..<k {
+                                b += Int(src[p]); g += Int(src[p + 1]); r += Int(src[p + 2])
+                                p += 4
+                            }
+                        }
+                        let o = (y * outW + x) * 4
+                        dst[o] = UInt8(b / area); dst[o + 1] = UInt8(g / area); dst[o + 2] = UInt8(r / area); dst[o + 3] = 255
+                    }
+                }
+            }
+        }
+        return out
     }
 }

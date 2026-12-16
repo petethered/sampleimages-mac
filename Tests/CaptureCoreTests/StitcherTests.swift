@@ -44,7 +44,6 @@ struct StitcherTests {
         #expect(s.height == last + 120)
         #expect(s.pixels == page.pixels(0 ..< last + 120))
         #expect(!s.hasGap)
-        #expect(s.tail(rows: 50)?.height == 50)
         #expect(s.image()?.height == last + 120)
     }
 
@@ -65,16 +64,67 @@ struct StitcherTests {
         #expect(s.pixels == expected)
     }
 
-    @Test func scrollingBackAddsNothing() {
+    @Test func revisitingAddsNothing() {
         let page = Page(width: 40, rows: 600, seed: 4)
         let s = Stitcher(width: 40, height: 100)
         let outcomes = [0, 40, 80, 40, 0, 40, 80, 120].map { s.add(page.frame(at: $0, height: 100)) }
-        #expect(outcomes[3] == .scrolledBack)
-        #expect(outcomes[4] == .scrolledBack)
-        #expect(outcomes[5] == .scrolledBack)
-        #expect(outcomes[6] == .unchanged)
+        #expect(outcomes[3] == .alreadyCaptured)
+        #expect(outcomes[4] == .alreadyCaptured)
+        #expect(outcomes[5] == .alreadyCaptured)
+        #expect(outcomes[6] == .alreadyCaptured)
         #expect(outcomes[7] == .appended(40))
         #expect(s.pixels == page.pixels(0 ..< 220))
+    }
+
+    @Test func reverseScrollAddsAboveExactly() {
+        let page = Page(width: 64, rows: 1000, seed: 20)
+        let s = Stitcher(width: 64, height: 120)
+        #expect(s.add(page.frame(at: 800, height: 120)) == .started)
+        var offset = 763
+        while offset >= 0 {
+            #expect(s.add(page.frame(at: offset, height: 120)) == .appended(37))
+            offset -= 37
+        }
+        let top = offset + 37
+        #expect(s.pixels == page.pixels(top ..< 920))
+        #expect(!s.hasGap)
+    }
+
+    @Test func reverseScrollKeepsStickyHeaderAndFooterOnce() {
+        let body = Page(width: 48, rows: 800, seed: 21)
+        let chrome = Page(width: 48, rows: 36, seed: 22)
+        let header = Array(chrome.rows[0 ..< 20]), footer = Array(chrome.rows[20 ..< 36])
+        let s = Stitcher(width: 48, height: 150)
+        let bodyHeight = 150 - 36
+        for offset in stride(from: 500, through: 0, by: -50) {
+            s.add(body.frame(at: offset, height: 150, header: header, footer: footer))
+        }
+        let expected = header.flatMap { $0 } + body.pixels(0 ..< 500 + bodyHeight) + footer.flatMap { $0 }
+        #expect(s.pixels == expected)
+    }
+
+    @Test func downThenUpPastTheStart() {
+        let page = Page(width: 40, rows: 900, seed: 23)
+        let s = Stitcher(width: 40, height: 100)
+        for offset in [300, 340, 380, 420, 460, 500, 440, 380, 320, 260, 200, 140, 80, 20, 0] {
+            s.add(page.frame(at: offset, height: 100))
+        }
+        #expect(s.pixels == page.pixels(0 ..< 600))
+        #expect(!s.hasGap)
+    }
+
+    @Test func previewIsTheWholeImageScaledDown() throws {
+        let page = Page(width: 960, rows: 2000, seed: 24)
+        let s = Stitcher(width: 960, height: 100)
+        s.add(page.frame(at: 600, height: 100))
+        let first = try #require(s.preview(maxWidth: 240))
+        #expect(first.width == 240 && first.height == 25)
+        for offset in [680, 760, 840, 920, 1000] { s.add(page.frame(at: offset, height: 100)) }
+        for offset in stride(from: 920, through: 360, by: -80) { s.add(page.frame(at: offset, height: 100)) }
+        #expect(s.height == 1100 - 360)
+        let preview = try #require(s.preview(maxWidth: 240))
+        #expect(preview.width == 240)
+        #expect(abs(preview.height - s.height / 4) <= 2)
     }
 
     @Test func jumpBiggerThanAreaIsAGap() {
@@ -197,5 +247,17 @@ struct StitcherTests {
         for o in stride(from: 0, through: 500, by: 50) { s.add(frame(o)) }
         let footer = page.rows[(500 + bodyHeight) ..< (500 + bodyHeight + 16)].flatMap { $0.map { $0 ^ 0x80 } }
         #expect(s.pixels == page.pixels(0 ..< 500 + bodyHeight) + footer)
+    }
+
+    @Test func longMoveUnderATallComposer() {
+        // A 60-row composer leaves 70 rows of content; a 50-row move overlaps only 20 of them.
+        let body = Page(width: 48, rows: 600, seed: 25)
+        let chrome = Page(width: 48, rows: 80, seed: 26)
+        let header = Array(chrome.rows[0 ..< 20]), footer = Array(chrome.rows[20 ..< 80])
+        let s = Stitcher(width: 48, height: 150)
+        s.add(body.frame(at: 0, height: 150, header: header, footer: footer))
+        s.add(body.frame(at: 10, height: 150, header: header, footer: footer))
+        #expect(s.add(body.frame(at: 60, height: 150, header: header, footer: footer)) == .appended(50))
+        #expect(s.add(body.frame(at: 110, height: 150, header: header, footer: footer)) == .appended(50))
     }
 }
