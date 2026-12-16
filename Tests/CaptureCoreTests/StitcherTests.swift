@@ -635,6 +635,62 @@ struct StitcherTests {
         #expect(s.pixels == page.pixels(0 ..< 280))
     }
 
+    @Test func longFlicksUpAMostlyBlankPage() {
+        // Scrolling up in big jumps where most of each frame is blank: the chrome errs very tall,
+        // so a frame can land clear of the image. That's held or a gap, never a crash.
+        let page = scatteredPage()
+        for step in [210, 260, 300, 340] {
+            let s = Stitcher(width: 64, height: 400)
+            var o = 1400
+            while o >= 0 {
+                s.add(page.frame(at: o, height: 400))
+                o -= step
+            }
+            s.settle()
+            #expect(s.height >= 400)
+        }
+    }
+
+    @Test(arguments: Array(1 ... 24) + [88, 89, 90]) func randomFlicksNeverCrash(seed: Int) {
+        // Fast flicks both ways, sometimes half drawn, with lagging columns or a floating block, over
+        // sparse and text-like pages: whatever the stitcher makes of them, it must not trap. Seeds
+        // 12 and 88-90 trapped in 1.0.8; 3,000 seeds pass in a release build.
+        let page = seed % 2 == 0 ? scatteredPage() : textPage(width: 64, rows: 1800, seed: UInt64(seed))
+        var state = UInt64(seed) &* 0x9E37_79B9_7F4A_7C15 | 1
+        func next(_ n: Int) -> Int {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return Int(state % UInt64(n))
+        }
+        let h = 300, limit = min(page.rows.count, 1800) - h
+        let s = Stitcher(width: 64, height: h)
+        var o = next(limit)
+        var previous = page.frame(at: o, height: h)
+        for _ in 0 ..< 40 {
+            o = max(0, min(limit, o + next(2 * h) - h))
+            var frame = page.frame(at: o, height: h)
+            switch next(6) {
+            case 0:
+                // Half drawn: the bottom part still shows the last frame.
+                let cut = next(h) * 256
+                frame = StitchFrame(width: 64, height: h, pixels: Array(frame.pixels[0 ..< cut] + previous.pixels[cut...]))
+            case 1:
+                // The right half a frame behind.
+                var px = frame.pixels
+                for y in 0 ..< h { px.replaceSubrange((y * 256 + 128) ..< (y * 256 + 256), with: previous.pixels[(y * 256 + 128) ..< (y * 256 + 256)]) }
+                frame = StitchFrame(width: 64, height: h, pixels: px)
+            case 2:
+                frame = withFloatingBlock(frame, rows: (h / 2) ..< h, cols: 48 ..< 64)
+            default:
+                break
+            }
+            s.add(frame)
+            previous = frame
+            if next(6) == 0 { s.settle() }
+        }
+        s.settle()
+        #expect(s.height >= h)
+    }
+
     @Test func blankRowsInsideABorderAreNotHalfDrawn() {
         // A bordered box with blank lines: those rows look alike, so they're unchanged in place
         // after a move. That's not a half-drawn frame.

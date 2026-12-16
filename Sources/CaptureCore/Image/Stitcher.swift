@@ -371,14 +371,15 @@ public final class Stitcher {
         // before anything changes, so a frame that fails it can be tried again later.
         let bodyNow = first == nil ? bodyRows : h - chrome.header - chrome.footer
         let sNow = (first == nil ? shift : -chrome.header) + d
+        // And the frame must reach the image: rows between them would come from outside it.
         if h - chrome.footer + sNow > bodyNow {
             let start = bodyNow - sNow
-            guard start >= chrome.header || (max(start, 0) ..< chrome.header).allSatisfy({ features.uniform[$0] })
+            guard start >= 0, start >= chrome.header || (start ..< chrome.header).allSatisfy({ features.uniform[$0] })
             else { return .unplaced }
         }
         if chrome.header + sNow < 0 {
             let end = -sNow
-            guard end <= h - chrome.footer || ((h - chrome.footer) ..< min(end, h)).allSatisfy({ features.uniform[$0] })
+            guard end <= h, end <= h - chrome.footer || ((h - chrome.footer) ..< end).allSatisfy({ features.uniform[$0] })
             else { return .unplaced }
         }
 
@@ -408,6 +409,8 @@ public final class Stitcher {
             below += added
             // Rows now shown to be content leave the footer (the lowest frame's rows below the body).
             footerPixels.removeFirst(min(taken * rowBytes, footerPixels.count))
+            // The footer always starts where the body ends (it may now be empty).
+            footerEdge = max(footerEdge, bodyRows)
             preview.addBelow(added, rowBytes: rowBytes)
         }
         var newShift = s
