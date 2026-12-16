@@ -260,4 +260,63 @@ struct StitcherTests {
         #expect(s.add(body.frame(at: 60, height: 150, header: header, footer: footer)) == .appended(50))
         #expect(s.add(body.frame(at: 110, height: 150, header: header, footer: footer)) == .appended(50))
     }
+
+    /// Chrome with solid padding: a grey band then a pattern on top, a pattern then a grey band below.
+    private func paddedChrome() -> (header: [[UInt8]], footer: [[UInt8]]) {
+        let pattern = Page(width: 48, rows: 50, seed: 27).rows
+        let grey = [UInt8](repeating: 0x80, count: 48 * 4)
+        return (Array(repeating: grey, count: 20) + pattern[0 ..< 20],
+                Array(pattern[20 ..< 50]) + Array(repeating: grey, count: 30))
+    }
+
+    @Test func paddedChromeWithATinyFirstMoveDown() {
+        let body = Page(width: 48, rows: 1200, seed: 28)
+        let (header, footer) = paddedChrome()
+        let s = Stitcher(width: 48, height: 600)
+        for o in [0, 3, 63, 123, 183, 243] { s.add(body.frame(at: o, height: 600, header: header, footer: footer)) }
+        let bodyHeight = 600 - 100
+        #expect(s.pixels == header.flatMap { $0 } + body.pixels(0 ..< 243 + bodyHeight) + footer.flatMap { $0 })
+    }
+
+    @Test func paddedChromeWithATinyFirstMoveUp() {
+        let body = Page(width: 48, rows: 2600, seed: 29)
+        let (header, footer) = paddedChrome()
+        let s = Stitcher(width: 48, height: 600)
+        for o in [2000, 1997, 1937, 1877, 1817] { s.add(body.frame(at: o, height: 600, header: header, footer: footer)) }
+        let bodyHeight = 600 - 100
+        #expect(s.pixels == header.flatMap { $0 } + body.pixels(1817 ..< 2000 + bodyHeight) + footer.flatMap { $0 })
+    }
+
+    @Test func headerPaddingTheColourOfThePage() {
+        // A white page under a header whose bottom 8 rows are white padding, scrolled up.
+        let body = Page(width: 48, rows: 900, seed: 30, blank: [100 ..< 140, 400 ..< 430])
+        let pattern = Page(width: 48, rows: 12, seed: 31).rows
+        let white = [UInt8](repeating: 255, count: 48 * 4)
+        let header = pattern + Array(repeating: white, count: 8)
+        let s = Stitcher(width: 48, height: 200)
+        for o in stride(from: 600, through: 0, by: -40) { s.add(body.frame(at: o, height: 200, header: header)) }
+        #expect(s.pixels == header.flatMap { $0 } + body.pixels(0 ..< 600 + 180))
+    }
+
+    @Test func inPlaceChangeNextToTheHeaderAtTheFirstMove() {
+        let body = Page(width: 48, rows: 600, seed: 32)
+        let header = Page(width: 48, rows: 20, seed: 33).rows
+        let s = Stitcher(width: 48, height: 150)
+        var first = body.frame(at: 0, height: 150, header: header).pixels
+        for k in 0 ..< 48 * 4 { first[20 * 48 * 4 + k] ^= 0x33 } // a hover highlight on the first content row
+        s.add(StitchFrame(width: 48, height: 150, pixels: first))
+        for o in [30, 60, 90] { s.add(body.frame(at: o, height: 150, header: header)) }
+        let expected = Array(first[0 ..< 21 * 48 * 4]) + body.pixels(1 ..< 90 + 130)
+        #expect(s.pixels == expected)
+    }
+
+    @Test func blankEndOfThePageIsKept() {
+        // The last frames end in blank page that doesn't change between them, so it reads as chrome:
+        // the image must still run to the last frame's bottom.
+        let page = Page(width: 40, rows: 700, seed: 34, blank: [420 ..< 700])
+        let s = Stitcher(width: 40, height: 150)
+        for o in stride(from: 0, through: 350, by: 50) { s.add(page.frame(at: o, height: 150)) }
+        #expect(s.height == 500)
+        #expect(s.pixels == page.pixels(0 ..< 500))
+    }
 }

@@ -36,10 +36,15 @@ public enum StitchOutcome: Equatable, Sendable {
 /// Each frame is matched to the last accepted one by row hashes: rows that moved vote for how far
 /// they moved, and the winning offset must then line up across the whole overlap.
 ///
-/// At the first move the frame's chrome is fixed: the top and bottom rows that don't move with
-/// the content (a sticky header, a composer, even a translucent one). The output is
-/// `header + body + footer`, where the body is content only, and the header and footer are the
-/// latest frame's. `shift` places the last frame over the body: frame row r is body row r + shift.
+/// Each move also measures the frame's chrome: the top and bottom rows that aren't shown to move
+/// with the content (a sticky header, a composer, solid padding, a translucent bar). It errs tall:
+/// a row is content only on evidence (it has detail, it changed, and it matches at the offset).
+/// The output is `header + body + footer`. The body is content only. The header is the highest
+/// frame's rows above where the body starts, and the footer the lowest frame's rows below where
+/// it ends, so each always sits right against the body and the image spans the highest and
+/// lowest points reached. Content mistaken for chrome is then kept through those frames' own
+/// pixels: never duplicated, never lost.
+/// `shift` places the last frame over the body: frame row r is body row r + shift.
 public final class Stitcher {
     static let maxSide = 20_000
     static let maxPixels = 50_000_000
@@ -69,7 +74,8 @@ public final class Stitcher {
     private let rowBytes: Int
     /// The first frame, held as it is until the first move shows what's chrome and what's content.
     private var first: StitchFrame?
-    private var chrome: (header: Int, footer: Int)?
+    /// The last move's chrome, which limits which rows vote on the next one.
+    private var lastChrome: (header: Int, footer: Int)?
     private var headerPixels: [UInt8] = []
     private var footerPixels: [UInt8] = []
     /// Content added above the start, as blocks in the order they were added (nearest first).
@@ -78,6 +84,9 @@ public final class Stitcher {
     /// Content from the start down.
     private var below: [UInt8] = []
     private var shift = 0
+    /// Where (in body rows) the frames that gave the header and footer had their top and bottom.
+    private var headerEdge = 0
+    private var footerEdge = 0
     private var last: StitchFrame?
     private var lastHashes: [UInt64] = []
     private var lastUniform: [Bool] = []
@@ -95,8 +104,7 @@ public final class Stitcher {
 
     public var height: Int {
         if first != nil { return frameHeight }
-        guard let chrome else { return 0 }
-        return chrome.header + bodyRows + chrome.footer
+        return (headerPixels.count + footerPixels.count) / max(rowBytes, 1) + bodyRows
     }
 
     /// The stitched rows (tests compare them; the app uses `pngData`).
@@ -133,18 +141,19 @@ public final class Stitcher {
             return gap()
         }
 
+        let chrome = found
         if let pending = first {
-            // The first move: from here on the chrome is fixed, and the body is content only.
-            chrome = found
+            // The first move: the first frame's content becomes the body.
             first = nil
             headerPixels = rows(pending, 0 ..< found.header)
             footerPixels = rows(pending, (h - found.footer) ..< h)
             below = rows(pending, found.header ..< (h - found.footer))
             shift = -found.header
+            headerEdge = shift
+            footerEdge = h + shift
             preview.reset(width: width, maxWidth: previewWidth)
             preview.addBelow(below, rowBytes: rowBytes)
         }
-        guard let chrome else { return gap() }
 
         let s = shift + d
         let top = chrome.header + s, bottom = h - chrome.footer + s
@@ -170,11 +179,25 @@ public final class Stitcher {
             above.append(added)
             aboveRows += take
             newShift += take
+            headerEdge += take
+            footerEdge += take
             preview.addAbove(added, rowBytes: rowBytes)
         }
         shift = newShift
-        headerPixels = rows(frame, 0 ..< chrome.header)
-        footerPixels = rows(frame, (h - chrome.footer) ..< h)
+        // The highest and lowest frames give the ends, cut to meet the body exactly.
+        if shift < headerEdge {
+            headerEdge = shift
+            headerPixels = rows(frame, 0 ..< -shift)
+        }
+        if h + shift > footerEdge {
+            footerEdge = h + shift
+            footerPixels = rows(frame, (bodyRows - shift) ..< h)
+        }
+        if height > maxHeight {
+            footerPixels.removeLast(min((height - maxHeight) * rowBytes, footerPixels.count))
+            limited = true
+        }
+        lastChrome = chrome
         hasGap = false
         movedUp = d < 0
         accept(frame, hashes: hashes, uniform: uniform)
@@ -211,7 +234,7 @@ public final class Stitcher {
         for (j, hash) in lastHashes.enumerated() { positions[hash, default: []].append(j) }
         // Once the chrome is known, only content counts: a row that lands in the header or the
         // footer can never match, and counting it would drown a long move's real votes.
-        let content = chrome.map { $0.header ..< (h - $0.footer) } ?? 0 ..< h
+        let content = lastChrome.map { $0.header ..< (h - $0.footer) } ?? 0 ..< h
         var eligible: [Int] = []
         var votes: [Int: Int] = [:]
         for i in content where !isStatic[i] && !uniform[i] {
@@ -228,16 +251,38 @@ public final class Stitcher {
             guard count >= Self.minVotes else { return nil }
             let candidates = eligible.lazy.filter { content.contains($0 + d) }.count
             guard Double(count) >= Self.minAgreement * Double(max(candidates, 1)) else { continue }
-            let found = chrome ?? measureChrome(d, hashes)
+            let found = measureChrome(d, hashes, uniform: uniform)
             guard found.header + found.footer + abs(d) < h else { continue }
-            if overlapAgrees(d, found, hashes, uniform: uniform, isStatic: isStatic) { return (d, found) }
+            // Checked over everything shown to be out of step, not the generous chrome, so a
+            // repeated element can't slip through on a few rows.
+            if overlapAgrees(d, strictChrome(d, hashes), hashes, uniform: uniform, isStatic: isStatic) { return (d, found) }
         }
         return nil
     }
 
-    /// The rows at the top and bottom that didn't move with the content: pairs of rows that should
-    /// match at offset `d` (frame row i, last row i + d) but don't, counted in from each end.
-    private func measureChrome(_ d: Int, _ hashes: [UInt64]) -> (header: Int, footer: Int) {
+    /// The rows at the top and bottom not shown to move with the content. Screen row y is content
+    /// only on evidence: it has detail, it changed, and it matches the other frame at offset `d`.
+    /// Solid rows and rows that didn't change are no evidence, so padding the colour of the page
+    /// counts as chrome: erring tall is safe (see the type's notes), erring short is not.
+    private func measureChrome(_ d: Int, _ hashes: [UInt64], uniform: [Bool]) -> (header: Int, footer: Int) {
+        let h = frameHeight
+        func isContent(_ y: Int) -> Bool {
+            guard hashes[y] != lastHashes[y] else { return false }
+            // This frame's row y shows up at y + d in the last one, or the last one's row y at y - d here.
+            if (0..<h).contains(y + d), !uniform[y], hashes[y] == lastHashes[y + d] { return true }
+            if (0..<h).contains(y - d), !lastUniform[y], lastHashes[y] == hashes[y - d] { return true }
+            return false
+        }
+        var header = 0
+        while header < h, !isContent(header) { header += 1 }
+        var footer = 0
+        while footer < h - header, !isContent(h - 1 - footer) { footer += 1 }
+        return (header, footer)
+    }
+
+    /// Only the rows at each end shown to be out of step with the content: pairs that should match at
+    /// offset `d` but don't, counted in from each end. A tight bound, for checking a placement.
+    private func strictChrome(_ d: Int, _ hashes: [UInt64]) -> (header: Int, footer: Int) {
         let h = frameHeight
         var header = 0
         var i = max(0, -d)
@@ -330,9 +375,8 @@ public final class Stitcher {
             let small = PreviewStrip.shrink(first.pixels, width: width, rows: frameHeight, by: shrink)
             return Self.makeImage(Data(small), width: outWidth, height: small.count / (outWidth * 4))
         }
-        guard let chrome else { return nil }
-        let top = PreviewStrip.shrink(headerPixels, width: width, rows: chrome.header, by: shrink)
-        let bottom = PreviewStrip.shrink(footerPixels, width: width, rows: chrome.footer, by: shrink)
+        let top = PreviewStrip.shrink(headerPixels, width: width, rows: headerPixels.count / rowBytes, by: shrink)
+        let bottom = PreviewStrip.shrink(footerPixels, width: width, rows: footerPixels.count / rowBytes, by: shrink)
         let all = top + preview.pixels + bottom
         return Self.makeImage(Data(all), width: outWidth, height: all.count / max(outWidth * 4, 1))
     }
@@ -390,10 +434,8 @@ struct PreviewStrip {
         let whole = count / factor * factor
         guard whole > 0 else { return }
         // The rows nearest what's already shrunk are the bottom ones.
-        let keep = (count - whole) * rowBytes
         aboveBlocks.append(Self.shrink(Array(pendingAbove.suffix(whole * rowBytes)), width: width, rows: whole, by: factor))
         pendingAbove.removeLast(whole * rowBytes)
-        precondition(pendingAbove.count == keep)
     }
 
     /// Averages each `by` × `by` block of BGRA pixels; leftover rows and columns are dropped.
