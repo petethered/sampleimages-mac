@@ -57,6 +57,9 @@ struct StitcherTests {
         for offset in stride(from: 0, through: 500, by: 50) {
             s.add(body.frame(at: offset, height: 150, header: header, footer: footer))
         }
+        let fresh = Stitcher(width: 48, height: 150)
+        fresh.add(body.frame(at: 0, height: 150, header: header, footer: footer))
+        #expect(fresh.add(body.frame(at: 50, height: 150, header: header, footer: footer)) == .appended(50))
         let expected = header.flatMap { $0 } + body.pixels(0 ..< 500 + bodyHeight) + footer.flatMap { $0 }
         #expect(s.height == 20 + 500 + bodyHeight + 16)
         #expect(s.pixels == expected)
@@ -112,7 +115,10 @@ struct StitcherTests {
     @Test func blankStretchesStitchExactly() {
         let page = Page(width: 40, rows: 900, seed: 8, blank: [100 ..< 150, 300 ..< 350, 600 ..< 650])
         let s = Stitcher(width: 40, height: 120)
-        for offset in stride(from: 0, through: 750, by: 30) { s.add(page.frame(at: offset, height: 120)) }
+        for offset in stride(from: 0, through: 750, by: 30) {
+            let before = s.height
+            if case .appended(let n) = s.add(page.frame(at: offset, height: 120)) { #expect(n == s.height - before) }
+        }
         #expect(s.pixels == page.pixels(0 ..< 870))
         #expect(!s.hasGap)
     }

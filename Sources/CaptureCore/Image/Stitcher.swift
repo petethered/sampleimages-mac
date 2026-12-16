@@ -116,6 +116,7 @@ public final class Stitcher {
             return .lost
         }
         hasGap = false
+        let heightBefore = height
 
         // Rows that turned out to be footer were counted as content: take them back off.
         let surplus = min((edge - footerRows) * rowBytes, body.count)
@@ -135,7 +136,7 @@ public final class Stitcher {
             reachedLimit = true
             return .reachedLimit
         }
-        return .appended(body.count / rowBytes - before)
+        return .appended(height - heightBefore)
     }
 
     /// How far the content moved up (negative: down), or nil when the frame can't be placed.
