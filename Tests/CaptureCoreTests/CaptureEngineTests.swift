@@ -117,7 +117,7 @@ struct CaptureEngineTests {
 
     @Test func scrollingLinkCopiedAfterLongUpload() async {
         let h = EngineHarness()
-        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded)
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded(clipboardChangeCount: h.pasteboard.changeCount))
         h.advance(300)
         await h.upload()
         #expect(h.clipboardString == RemoteCapture.sample().url)
@@ -126,7 +126,7 @@ struct CaptureEngineTests {
 
     @Test func scrollingLinkNotCopiedAfterClipboardChanged() async {
         let h = EngineHarness()
-        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded)
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded(clipboardChangeCount: h.pasteboard.changeCount))
         h.pasteboard.clearContents()
         h.pasteboard.setString("other", forType: .string)
         await h.upload()
@@ -134,10 +134,22 @@ struct CaptureEngineTests {
         #expect(h.engine.hudMessage == "Link ready in SampleImages")
     }
 
+    @Test func scrollingLinkNotCopiedAfterCopyDuringAnalysis() async {
+        let h = EngineHarness()
+        let atDone = h.pasteboard.changeCount
+        // Copied after Done, while the tall image was still being read.
+        h.pasteboard.clearContents()
+        h.pasteboard.setString("other", forType: .string)
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil,
+                              copyLink: .whenUploaded(clipboardChangeCount: atDone))
+        await h.upload()
+        #expect(h.clipboardString == "other")
+    }
+
     @Test func scrollingStillUploadingSaysItWillCopy() async throws {
         let h = EngineHarness()
         let id = try #require(await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil,
-                                                    copyLink: .whenUploaded))
+                                                    copyLink: .whenUploaded(clipboardChangeCount: h.pasteboard.changeCount)))
         await h.engine.hotkeyDeadlinePassed(id)
         #expect(h.engine.hudMessage == "Uploading… the link will be copied when it's done")
     }

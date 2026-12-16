@@ -68,7 +68,7 @@ struct MenuView: View {
             Text("SampleImages").font(DesignTokens.title)
             Spacer()
             // Here rather than the footer, which has no room for a fifth link.
-            IconButton(symbol: "arrow.up.and.down.text.horizontal", label: scrollingHelp) {
+            IconButton(symbol: "arrow.up.and.down.text.horizontal", label: scrollingHelp, background: DesignTokens.control) {
                 NSApp.keyWindow?.close()
                 model.startScrollingCapture()
             }
@@ -113,7 +113,7 @@ struct MenuView: View {
     }
 
     private var scrollingHelp: String {
-        model.settings.scrollHotkey.map { "Scrolling capture (\($0.display))" } ?? "Scrolling capture"
+        model.settings.scrollingHotkey.map { "Scrolling capture (\($0.display))" } ?? "Scrolling capture"
     }
 
     private var footer: some View {

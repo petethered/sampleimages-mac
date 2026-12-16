@@ -21,11 +21,11 @@ struct ImageAnalyzerTests {
     }
 
     @Test func shortImageIsOneTile() {
-        #expect(VisionAnalyzer.tiles(height: 1800, width: 1200) == [OCRTile(crop: 0 ..< 1800, owned: 0 ..< 1800)])
+        #expect(VisionAnalyzer.tiles(width: 1200, height: 1800) == [OCRTile(crop: 0 ..< 1800, owned: 0 ..< 1800)])
     }
 
     @Test func tallImageTilesPartitionRows() {
-        let tiles = VisionAnalyzer.tiles(height: 20_000, width: 1600)
+        let tiles = VisionAnalyzer.tiles(width: 1600, height: 20_000)
         #expect(tiles.count > 1)
         #expect(tiles.first?.owned.lowerBound == 0)
         #expect(tiles.last?.owned.upperBound == 20_000)

@@ -104,15 +104,16 @@ Spec `docs/specs/2026-12-15-scrolling-capture-design.md`, plan `docs/plans/2026-
   2. `AreaDimmer` outlines the area and ignores the mouse, so scrolls and clicks reach the app underneath.
   3. A non-activating `KeyablePanel` beside the area shows the bottom of the image so far, its height, gap and limit notes, and Done and Cancel.
 - **Frames:** ScreenCaptureKit (`SCStream`, 20 fps max, BGRA, sRGB) of just the area, with this app excluded from the filter. That's why the overlays and the panel never appear in frames. `FrameSink` stitches on its own queue.
+- **Sessions:** every capture has a session number, checked after each `await` (stream start, finishing), after the gap alert and on stream errors. Leftover work from a cancelled capture can't touch a newer one or upload. Cancel or Esc during "Finishing…" drops the image.
 - **Stitcher** (`CaptureCore/Image/Stitcher.swift`):
-  - It matches each frame to the last accepted one by row hashes: moved rows vote for the offset, and one-colour or common rows don't vote.
-  - Output is `body + footer`: the trailing rows that didn't move are kept once, below the content, and the new rows go above them.
-  - Scrolling back and in-place changes add nothing. A frame that doesn't overlap is a gap, cleared by scrolling back.
+  - It matches each frame to the last accepted one by row hashes: moved rows vote for the offset, and one-colour or common rows don't vote. The winning offset must then agree across the whole overlap (80% of the rows with something in them), so a repeated element (a date separator, a button) can't place a frame.
+  - Output is `body + footer`. The footer is the last frame's bottom rows that didn't move up with the content: a sticky composer, a frosted one, or a fade above it. It's kept once, below the content, and the new rows go above it.
+  - Scrolling back and in-place changes (at most 25% of the rows with something in them) add nothing. A frame that can't be placed is a gap, cleared by scrolling back. Blank rows don't count, so a flick on a mostly blank page is a gap, not "unchanged".
   - It caps at `min(20,000, 50,000,000 ÷ width)` px.
   - To tune it on real pixels, put PNG frames in a folder and run `STITCH_FRAMES_DIR=<dir> [STITCH_EXPECT_HEIGHT=<px>] swift test --filter StitcherRealFrames`. It writes `stitched.png` there.
 - **Esc** is a global shortcut only while a capture is active (`KeyCombo.escape`), so it cancels whichever app has the keyboard. Return is never grabbed globally. Sleep, a locked screen, the display going away or the stream stopping all cancel.
 - **Shortcuts:** every `GlobalHotkey` has its own id, and the Carbon handler only acts on its own. Before 1.0.5 one handler answered every press.
-- **Output:** the result is a PNG into `engine.ingest(source: .hotkey, copyLink: .whenUploaded)`. Its link is copied whenever the upload finishes, unless the clipboard changed since (`copyUnlessClipboardChangedFrom`). Context is the window under the area (`ContextProvider.windowUnder`). Tall images are read by OCR in bands (`VisionAnalyzer.tiles`).
+- **Output:** the result is a PNG into `engine.ingest(source: .hotkey, copyLink: .whenUploaded(clipboardChangeCount:))`. Its link is copied whenever the upload finishes, unless the clipboard changed after Done (the count is taken at Done, before OCR, which can take seconds on a tall image). Context is the window under the area (`ContextProvider.windowUnder`). Tall images are read by OCR in bands (`VisionAnalyzer.tiles`).
 - **Permission:** Screen Recording only. ScreenCaptureKit makes macOS 15+ ask about once a month whether to keep allowing it; Pete accepted that.
 
 ## Permissions

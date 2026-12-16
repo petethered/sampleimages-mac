@@ -35,10 +35,10 @@ public struct CaptureRecord: Codable, Sendable, Identifiable, Equatable {
     public var remote: RemoteCapture?
     /// When `remote`'s links were last fetched from the API.
     public var remoteFetchedAt: Date?
-    /// Control-Shift-4 only: copy the link if the upload finishes by this time.
+    /// Hotkey captures only: copy the link if the upload finishes by this time (`.distantFuture`: no deadline).
     public var copyURLWhenUploadedBy: Date?
-    /// Scrolling capture only: the clipboard's change count when it finished. The link is copied
-    /// whenever the upload finishes, unless something else was copied since.
+    /// `LinkCopy.whenUploaded` only: the clipboard's change count when the user finished. The link
+    /// is copied when the upload finishes, unless something else was copied since.
     public var copyUnlessClipboardChangedFrom: Int?
 
     public init(id: UUID, createdAt: Date, kind: CaptureKind, source: CaptureSource, meta: CaptureMeta,

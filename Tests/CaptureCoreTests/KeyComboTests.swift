@@ -53,14 +53,14 @@ struct KeyComboTests {
         #expect(KeyCombo.escape.modifiers == 0)
     }
 
-    @Test @MainActor func scrollHotkeyDefaultsPersistsAndTurnsOff() {
+    @Test @MainActor func scrollingHotkeyDefaultsPersistsAndTurnsOff() {
         let defaults = UserDefaults(suiteName: "capture-tests-\(UUID().uuidString)")!
-        #expect(AppSettings(defaults: defaults).scrollHotkey == .controlShiftS)
-        AppSettings(defaults: defaults).scrollHotkey = nil
-        #expect(AppSettings(defaults: defaults).scrollHotkey == nil)
+        #expect(AppSettings(defaults: defaults).scrollingHotkey == .controlShiftS)
+        AppSettings(defaults: defaults).scrollingHotkey = nil
+        #expect(AppSettings(defaults: defaults).scrollingHotkey == nil)
         let custom = KeyCombo(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(cmdKey | shiftKey))
-        AppSettings(defaults: defaults).scrollHotkey = custom
-        #expect(AppSettings(defaults: defaults).scrollHotkey == custom)
+        AppSettings(defaults: defaults).scrollingHotkey = custom
+        #expect(AppSettings(defaults: defaults).scrollingHotkey == custom)
         #expect(AppSettings(defaults: defaults).hotkey == .controlShift4)
     }
 

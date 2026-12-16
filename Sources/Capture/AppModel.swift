@@ -89,9 +89,17 @@ final class AppModel {
             self?.ingest(data, source: .clipboard, filename: nil)
         }
         watcherRef = pasteboardWatcher
-        scrolling = ScrollingCapture(onFinish: { [weak self] png, source in
+        scrolling = ScrollingCapture(onFinish: { [weak self] png, source, clipboard in
             guard let engine = self?.engine else { return }
-            Task { await engine.ingest(png, source: .hotkey, frontmost: source, filename: nil, copyLink: .whenUploaded) }
+            guard let png else {
+                engine.announce("Couldn't make the scrolling capture: try a smaller area")
+                return
+            }
+            Task {
+                let id = await engine.ingest(png, source: .hotkey, frontmost: source, filename: nil,
+                                             copyLink: .whenUploaded(clipboardChangeCount: clipboard))
+                if id == nil { engine.announce("Couldn't save the scrolling capture") }
+            }
         }, onDenied: { [weak self] in self?.screenRecordingDenied() })
         hotkeys[.capture] = GlobalHotkey { [weak self] in self?.interactiveCapture() }
         hotkeys[.scrollingCapture] = GlobalHotkey { [weak self] in self?.startScrollingCapture() }
@@ -360,14 +368,14 @@ final class AppModel {
     func combo(for action: ShortcutAction) -> KeyCombo? {
         switch action {
         case .capture: settings.hotkey
-        case .scrollingCapture: settings.scrollHotkey
+        case .scrollingCapture: settings.scrollingHotkey
         }
     }
 
     private func store(_ combo: KeyCombo?, for action: ShortcutAction) {
         switch action {
         case .capture: settings.hotkey = combo
-        case .scrollingCapture: settings.scrollHotkey = combo
+        case .scrollingCapture: settings.scrollingHotkey = combo
         }
     }
 

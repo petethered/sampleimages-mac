@@ -8,13 +8,22 @@ import os
 /// ⌃⇧S: drag out an area, scroll it yourself, and get one tall stitched screenshot.
 ///
 /// Frames of the area come from ScreenCaptureKit with this app's own windows (the overlays and
-/// the panel) excluded, and are stitched on a background queue by `Stitcher`. Esc is a global
+/// the panel) excluded, and are stitched on a background queue by `FrameSink`. Esc is a global
 /// shortcut only for the length of the capture, so it cancels whichever app has the keyboard.
+///
+/// Every capture has a session number. Anything that resumes after an `await` (starting the
+/// stream, finishing, the gap alert, stream errors) checks it first, so work left over from a
+/// cancelled capture can never act on a newer one, or upload a capture the user cancelled.
 @MainActor
 final class ScrollingCapture: NSObject {
-    private let onFinish: (Data, FrontApp?) -> Void
+    /// The stitched PNG (nil if it couldn't be made), the app and window it came from, and the
+    /// clipboard's change count when the user pressed Done.
+    typealias Finish = (Data?, FrontApp?, Int) -> Void
+
+    private let onFinish: Finish
     private let onDenied: () -> Void
-    private(set) var isActive = false
+    private var isActive = false
+    private var session = 0
 
     private var escape: GlobalHotkey!
     private var selection: SelectionOverlay?
@@ -28,12 +37,13 @@ final class ScrollingCapture: NSObject {
     private var previousApp: NSRunningApplication?
     /// The app and window under the area, for the capture's context.
     private var source: FrontApp?
+    private var alertShowing = false
     private let log = Logger(subsystem: "com.meezer.capturesampleimages", category: "scrolling")
 
     /// Areas smaller than this (points) are treated as a click: the capture is cancelled.
-    static let minimumSide: CGFloat = 40
+    private static let minimumSide: CGFloat = 40
 
-    init(onFinish: @escaping (Data, FrontApp?) -> Void, onDenied: @escaping () -> Void) {
+    init(onFinish: @escaping Finish, onDenied: @escaping () -> Void) {
         self.onFinish = onFinish
         self.onDenied = onDenied
         super.init()
@@ -49,10 +59,14 @@ final class ScrollingCapture: NSObject {
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main,
               let id = screen.displayID else { return }
+        session += 1
         isActive = true
         state = ScrollingState()
         displayID = id
-        escape.register(.escape)
+        if !escape.register(.escape) {
+            // Another app holds Esc system-wide; Cancel and the selection's own Esc still work.
+            log.notice("scrolling capture: Esc is taken by another app")
+        }
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front?.processIdentifier == getpid() ? nil : front
         watchForLostDisplay()
@@ -79,7 +93,7 @@ final class ScrollingCapture: NSObject {
             cancel()
             return
         }
-        source = windowUnder(area, on: screen)
+        source = appUnder(area, on: screen)
         previousApp?.activate()
 
         let dimmer = AreaDimmer(screen: screen, area: area)
@@ -91,14 +105,16 @@ final class ScrollingCapture: NSObject {
         // ScreenCaptureKit's source rect is in the display's points, from its top left.
         let sourceRect = CGRect(x: area.minX, y: screen.frame.height - area.maxY, width: area.width, height: area.height)
         log.notice("scrolling capture: area \(width, privacy: .public)×\(height, privacy: .public) px")
-        Task { await startStream(sourceRect: sourceRect, width: width, height: height) }
+        let session = self.session
+        Task { await startStream(session: session, sourceRect: sourceRect, width: width, height: height) }
     }
 
-    private func startStream(sourceRect: CGRect, width: Int, height: Int) async {
+    private func startStream(session: Int, sourceRect: CGRect, width: Int, height: Int) async {
+        var started: SCStream?
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard isActive, let display = content.displays.first(where: { $0.displayID == displayID }) else {
-                cancel()
+            guard isCurrent(session), let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                if isCurrent(session) { cancel() }
                 return
             }
             let own = content.applications.filter { $0.processID == getpid() }
@@ -115,18 +131,22 @@ final class ScrollingCapture: NSObject {
 
             let state = self.state
             let sink = FrameSink { snapshot in
-                Task { @MainActor in
-                    state.height = snapshot.height
-                    state.hasGap = snapshot.hasGap
-                    state.reachedLimit = snapshot.reachedLimit
-                    state.moved = state.moved || snapshot.moved
-                    state.preview = snapshot.preview.image
+                // One serial hop per snapshot keeps them in order.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        state.height = snapshot.height
+                        state.hasGap = snapshot.hasGap
+                        state.reachedLimit = snapshot.reachedLimit
+                        state.moved = state.moved || snapshot.moved
+                        state.preview = snapshot.preview.image
+                    }
                 }
             }
             let stream = SCStream(filter: filter, configuration: config, delegate: self)
             try stream.addStreamOutput(sink, type: .screen, sampleHandlerQueue: sink.queue)
+            started = stream
             try await stream.startCapture()
-            guard isActive else {
+            guard isCurrent(session) else {
                 try? await stream.stopCapture()
                 return
             }
@@ -134,12 +154,15 @@ final class ScrollingCapture: NSObject {
             self.stream = stream
         } catch {
             log.error("scrolling capture: couldn't start: \(error.localizedDescription, privacy: .public)")
-            cancel()
+            if let started { try? await started.stopCapture() }
+            if isCurrent(session) { cancel() }
         }
     }
 
+    private func isCurrent(_ session: Int) -> Bool { isActive && session == self.session }
+
     /// The topmost other app's window under the area's centre, so the capture says where it came from.
-    private func windowUnder(_ area: CGRect, on screen: NSScreen) -> FrontApp? {
+    private func appUnder(_ area: CGRect, on screen: NSScreen) -> FrontApp? {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
         let centre = CGPoint(x: screen.frame.minX + area.midX, y: primaryHeight - (screen.frame.minY + area.midY))
         let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
@@ -166,7 +189,6 @@ final class ScrollingCapture: NSObject {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         panel.sharingType = .none
         panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.setFrameOrigin(Self.panelOrigin(size: size, area: area.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY),
                                               visible: screen.visibleFrame))
@@ -175,7 +197,7 @@ final class ScrollingCapture: NSObject {
     }
 
     /// To the right of the area if it fits, else the left, else inside its bottom right; top-aligned.
-    static func panelOrigin(size: CGSize, area: CGRect, visible: CGRect) -> CGPoint {
+    private static func panelOrigin(size: CGSize, area: CGRect, visible: CGRect) -> CGPoint {
         let gap = DesignTokens.space12
         let x: CGFloat
         if area.maxX + gap + size.width <= visible.maxX {
@@ -197,16 +219,25 @@ final class ScrollingCapture: NSObject {
             cancel()
             return
         }
-        if state.hasGap, !confirmKeepingAboveGap() { return }
+        let session = self.session
+        if state.hasGap {
+            let keep = confirmKeepingAboveGap()
+            // Esc, sleep or a stream error may have ended the capture while the alert was up.
+            guard isCurrent(session), keep else { return }
+        }
+        // Anything copied from here on wins over the link.
+        let clipboard = NSPasteboard.general.changeCount
         state.finishing = true
         let stream = self.stream
         Task {
             try? await stream?.stopCapture()
             let png = await sink.finish()
-            let source = self.source
+            // Cancelled while the image was being made: drop it.
+            guard isCurrent(session) else { return }
             log.notice("scrolling capture: done, \(self.state.height, privacy: .public) px tall")
+            let source = self.source
             teardown()
-            if let png { onFinish(png, source) }
+            onFinish(png, source, clipboard)
         }
     }
 
@@ -218,8 +249,10 @@ final class ScrollingCapture: NSObject {
         alert.addButton(withTitle: "Keep scrolling")
         alert.addButton(withTitle: "Keep the part above the gap")
         NSApp.activate()
+        alertShowing = true
         let keep = alert.runModal() == .alertSecondButtonReturn
-        if !keep { previousApp?.activate() }
+        alertShowing = false
+        if !keep, isActive { previousApp?.activate() }
         return keep
     }
 
@@ -232,6 +265,7 @@ final class ScrollingCapture: NSObject {
     }
 
     private func teardown() {
+        if alertShowing { NSApp.abortModal() }
         escape.unregister()
         selection?.close()
         dimmer?.close()
@@ -265,92 +299,28 @@ final class ScrollingCapture: NSObject {
             }
         }))
     }
+
+    /// A stream that stopped on its own ends its capture, and only its own.
+    fileprivate func streamStopped(_ stopped: SCStream) {
+        guard stopped === stream else { return }
+        cancel()
+    }
 }
 
 extension ScrollingCapture: SCStreamDelegate {
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Task { @MainActor in self.cancel() }
+        let stopped = SendableStream(stream: stream)
+        Task { @MainActor in self.streamStopped(stopped.stream) }
     }
+}
+
+/// An SCStream reference handed to the main actor only for an identity check.
+private struct SendableStream: @unchecked Sendable {
+    let stream: SCStream
 }
 
 extension NSScreen {
     var displayID: CGDirectDisplayID? {
         deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-    }
-}
-
-/// A CGImage that can cross to the main actor (it's immutable).
-struct SendableImage: @unchecked Sendable {
-    let image: CGImage?
-}
-
-/// What the panel needs after a frame.
-struct StitchSnapshot: Sendable {
-    let height: Int
-    let hasGap: Bool
-    let reachedLimit: Bool
-    let moved: Bool
-    let preview: SendableImage
-}
-
-/// Receives ScreenCaptureKit frames on its own queue and stitches them. All stitcher access
-/// happens on `queue`.
-final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
-    let queue = DispatchQueue(label: "com.meezer.capturesampleimages.stitch", qos: .userInitiated)
-    private let publish: @Sendable (StitchSnapshot) -> Void
-    private var stitcher: Stitcher?
-    private var lastPublished = Date.distantPast
-    private var moved = false
-    /// Preview refreshes at most this often (gap and limit changes go at once).
-    static let publishInterval: TimeInterval = 0.125
-    static let previewRows = 600
-
-    init(publish: @escaping @Sendable (StitchSnapshot) -> Void) {
-        self.publish = publish
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, let frame = Self.frame(from: sampleBuffer) else { return }
-        let stitcher = self.stitcher ?? Stitcher(width: frame.width, height: frame.height)
-        self.stitcher = stitcher
-        guard frame.width == stitcher.width, frame.height == stitcher.frameHeight else { return }
-        let hadGap = stitcher.hasGap, wasLimited = stitcher.reachedLimit
-        let outcome = stitcher.add(frame)
-        if case .appended = outcome { moved = true }
-        if outcome == .scrolledBack { moved = true }
-        let now = Date()
-        let urgent = outcome == .started || hadGap != stitcher.hasGap || wasLimited != stitcher.reachedLimit
-        guard urgent || now.timeIntervalSince(lastPublished) >= Self.publishInterval else { return }
-        lastPublished = now
-        publish(StitchSnapshot(height: stitcher.height, hasGap: stitcher.hasGap, reachedLimit: stitcher.reachedLimit,
-                               moved: moved, preview: SendableImage(image: stitcher.tail(rows: Self.previewRows))))
-    }
-
-    /// The stitched PNG, made on the stitching queue after the last frame.
-    func finish() async -> Data? {
-        await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.stitcher?.pngData()) }
-        }
-    }
-
-    /// A complete frame's pixels, row by row (the buffer's rows can be padded).
-    private static func frame(from sampleBuffer: CMSampleBuffer) -> StitchFrame? {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
-                as? [[SCStreamFrameInfo: Any]],
-              let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-              let buffer = sampleBuffer.imageBuffer else { return nil }
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
-        let stride = CVPixelBufferGetBytesPerRow(buffer)
-        guard width > 0, height > 0, let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
-        let rowBytes = width * 4
-        var pixels = [UInt8](repeating: 0, count: rowBytes * height)
-        pixels.withUnsafeMutableBytes { dst in
-            for row in 0..<height {
-                memcpy(dst.baseAddress! + row * rowBytes, base + row * stride, rowBytes)
-            }
-        }
-        return StitchFrame(width: width, height: height, pixels: pixels)
     }
 }

@@ -3,17 +3,24 @@ import Foundation
 import Observation
 import os
 
-/// Ties the pieces together: turns captured bytes into a stored, analysed, queued capture,
-/// and carries out the copy buttons.
-/// When a Control-Shift-4 style capture's link goes on the clipboard.
-public enum LinkCopy: Sendable {
+/// When a hotkey capture's link goes on the clipboard.
+public enum LinkCopy: Sendable, Equatable {
     /// If the upload finishes within `CaptureEngine.hotkeyCopyWindow` (Control-Shift-4).
     case withinWindow
-    /// Whenever the upload finishes, unless something else was copied since (scrolling capture,
-    /// whose upload can take longer than the window).
-    case whenUploaded
+    /// Whenever the upload finishes, unless the clipboard has changed since it had this change
+    /// count (taken when the user finished: a scrolling capture, whose OCR and upload can take
+    /// longer than the window).
+    case whenUploaded(clipboardChangeCount: Int)
 }
 
+extension LinkCopy {
+    var clipboardChangeCount: Int? {
+        if case .whenUploaded(let count) = self { count } else { nil }
+    }
+}
+
+/// Ties the pieces together: turns captured bytes into a stored, analysed, queued capture,
+/// and carries out the copy buttons.
 @MainActor
 @Observable
 public final class CaptureEngine {
@@ -35,7 +42,7 @@ public final class CaptureEngine {
         public static let signInForLink = "Sign in to upload: the link will be in SampleImages"
         public static let verifyForLink = "Verify your email to upload: the link will be in SampleImages"
         public static let stillUploadingLink = "Still uploading: the link will be in SampleImages"
-        public static let dropUploading = "Uploading… the link will be copied when it's done"
+        public static let uploadingWillCopy = "Uploading… the link will be copied when it's done"
         public static let dropUploadingSeveral = "Uploading… the links will be copied when they're done"
         public static let onlyImages = "Only images can be uploaded"
         public static let linksReady = "Links ready in SampleImages"
@@ -102,6 +109,7 @@ public final class CaptureEngine {
     /// Stores, analyses and queues a new capture. The same pixels twice make one capture.
     /// Returns the record's id (new, or the existing one with the same pixels), or nil when
     /// the bytes aren't a usable image or the same image is being ingested right now.
+    /// `copyLink` applies to `.hotkey` captures only.
     @discardableResult
     public func ingest(_ data: Data, source: CaptureSource, frontmost: FrontApp?, filename: String?,
                        sourceURL: String? = nil, copyLink: LinkCopy = .withinWindow) async -> UUID? {
@@ -134,7 +142,7 @@ public final class CaptureEngine {
         let id = UUID()
         let copyBy: Date? = switch (source, copyLink) {
         case (.hotkey, .withinWindow): now.addingTimeInterval(Self.hotkeyCopyWindow)
-        case (.hotkey, .whenUploaded): .distantFuture
+        case (.hotkey, .whenUploaded): .distantFuture // no deadline
         default: nil
         }
         let meta = CaptureMeta(kind: kind, createdAt: Int(now.timeIntervalSince1970), app: context.app,
@@ -144,7 +152,7 @@ public final class CaptureEngine {
                                    pixelHash: normalized.pixelHash, imageFile: "\(id.uuidString).\(normalized.ext)",
                                    thumbFile: "\(id.uuidString).jpg", mime: normalized.mime, status: .queued,
                                    copyURLWhenUploadedBy: copyBy,
-                                   copyUnlessClipboardChangedFrom: source == .hotkey && copyLink == .whenUploaded ? writer.changeCount : nil)
+                                   copyUnlessClipboardChangedFrom: source == .hotkey ? copyLink.clipboardChangeCount : nil)
         do {
             try await store.add(record, image: normalized.data, thumb: thumb)
         } catch {
@@ -184,7 +192,7 @@ public final class CaptureEngine {
         dropBatches[batchID] = DropBatch(ids: ids, deadline: clock().addingTimeInterval(Self.hotkeyCopyWindow))
         await settleDropBatches()
         guard dropBatches[batchID] != nil else { return }
-        announce(ids.count == 1 ? HUDMessage.dropUploading : HUDMessage.dropUploadingSeveral)
+        announce(ids.count == 1 ? HUDMessage.uploadingWillCopy : HUDMessage.dropUploadingSeveral)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.hotkeyCopyWindow))
             await self?.expireDropBatches()
@@ -285,7 +293,7 @@ public final class CaptureEngine {
         guard let record = await store.record(id: id), record.copyURLWhenUploadedBy != nil else { return }
         switch record.status {
         case .queued, .uploading:
-            announce(record.copyUnlessClipboardChangedFrom == nil ? HUDMessage.stillUploadingLink : HUDMessage.dropUploading)
+            announce(record.copyUnlessClipboardChangedFrom == nil ? HUDMessage.stillUploadingLink : HUDMessage.uploadingWillCopy)
         case .uploaded, .failed, .held: break
         }
     }

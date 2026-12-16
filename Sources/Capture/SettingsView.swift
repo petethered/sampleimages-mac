@@ -354,8 +354,8 @@ private struct ShortcutPane: View {
         SettingsGrid {
             shortcutRow(.capture, current: settings.hotkey,
                         hint: "Shows the same crosshair as ⌘⇧4, then copies once the upload finishes.")
-            shortcutRow(.scrollingCapture, current: settings.scrollHotkey,
-                        hint: "Drag an area, then scroll. Done or ↩ finishes, Esc cancels.")
+            shortcutRow(.scrollingCapture, current: settings.scrollingHotkey,
+                        hint: "Drag an area, then scroll. Done or Return uploads it and copies the link; Esc cancels.")
             SettingsRow(label: "It copies") {
                 Picker("", selection: $settings.controlShift4Copies) {
                     Text("Link").tag(CopyKind.defaultLink)

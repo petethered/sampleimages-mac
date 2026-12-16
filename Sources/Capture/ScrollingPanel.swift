@@ -26,7 +26,7 @@ struct ScrollingPanelView: View {
     let onDone: () -> Void
     let onCancel: () -> Void
 
-    static let limitMessage = "Reached the longest capture SampleImages can upload"
+    static let limitMessage = "Reached the longest capture SampleImages can upload: click Done to upload it"
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.space10) {
@@ -40,12 +40,12 @@ struct ScrollingPanelView: View {
 
             preview
 
-            if let note {
-                Text(note.text)
-                    .font(DesignTokens.body)
-                    .foregroundStyle(note.problem ? DesignTokens.problem : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            // Always the same height, so the panel never resizes away from the area's top.
+            Text(note?.text ?? " ")
+                .font(DesignTokens.body)
+                .foregroundStyle(note?.problem == true ? DesignTokens.problem : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.scrollingNoteHeight, alignment: .topLeading)
 
             HStack {
                 Button("Cancel", action: onCancel)
@@ -58,14 +58,14 @@ struct ScrollingPanelView: View {
             .controlSize(.regular)
         }
         .padding(DesignTokens.space14)
-        .frame(width: DesignTokens.scrollPanelWidth)
+        .frame(width: DesignTokens.scrollingPanelWidth)
         .background(.regularMaterial, in: .rect(cornerRadius: DesignTokens.radiusCard))
         .tint(DesignTokens.accent)
     }
 
     private var note: (text: String, problem: Bool)? {
-        if state.finishing { return ("Saving…", false) }
-        if state.reachedLimit { return (Self.limitMessage, true) }
+        if state.finishing { return ("Finishing…", false) }
+        if state.reachedLimit { return (Self.limitMessage, false) }
         if state.hasGap { return ("Scrolled too far: scroll back up to the end of the preview", true) }
         if !state.moved { return ("Scroll the area to capture more", false) }
         return nil
@@ -83,11 +83,12 @@ struct ScrollingPanelView: View {
             if state.hasGap {
                 // Where the next part should join: the user scrolls back until this clears.
                 Rectangle()
-                    .stroke(DesignTokens.problem, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
-                    .frame(height: 2)
+                    .stroke(DesignTokens.problem, style: StrokeStyle(lineWidth: DesignTokens.scrollingBorder,
+                                                                      dash: [DesignTokens.space4, DesignTokens.space4]))
+                    .frame(height: DesignTokens.scrollingBorder)
             }
         }
-        .frame(height: DesignTokens.scrollPreviewHeight)
+        .frame(height: DesignTokens.scrollingPreviewHeight)
         .clipShape(.rect(cornerRadius: DesignTokens.radiusControl))
     }
 }

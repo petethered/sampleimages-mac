@@ -46,9 +46,15 @@ enum DesignTokens {
     static let settingsPaneHeight: CGFloat = 340
     static let avatar: CGFloat = 44
 
-    // Scrolling capture panel
-    static let scrollPanelWidth: CGFloat = 232
-    static let scrollPreviewHeight: CGFloat = 280
+    // Scrolling capture
+    static let scrollingPanelWidth: CGFloat = 232
+    static let scrollingPreviewHeight: CGFloat = 280
+    /// Room for the longest panel note, so the panel never changes size while you scroll.
+    static let scrollingNoteHeight: CGFloat = 48
+    /// How dark the overlays make everything outside the area (black at this opacity).
+    static let scrollingDim: CGFloat = 0.3
+    /// The outline around the area and the gap marker.
+    static let scrollingBorder: CGFloat = 2
 
     // Type
     static let settingsHeader = Font.system(size: 15, weight: .semibold)

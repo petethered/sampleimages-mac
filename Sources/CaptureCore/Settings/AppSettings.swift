@@ -32,7 +32,7 @@ public final class AppSettings {
         static let folderWatch = "folderWatch"
         static let excludedBundleIDs = "excludedBundleIDs"
         static let hotkey = "hotkey"
-        static let scrollHotkey = "scrollHotkey"
+        static let scrollingHotkey = "scrollingHotkey"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -53,15 +53,13 @@ public final class AppSettings {
     }
     /// The Control-Shift-4 shortcut; nil when the user turned it off.
     public var hotkey: KeyCombo? {
-        didSet {
-            // An empty value means "turned off", so it doesn't fall back to the default.
-            defaults.set(hotkey.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: Key.hotkey)
-        }
+        // An empty value means "turned off", so it doesn't fall back to the default.
+        didSet { store(hotkey, forKey: Key.hotkey) }
     }
 
     /// The scrolling capture shortcut; nil when the user turned it off.
-    public var scrollHotkey: KeyCombo? {
-        didSet { defaults.set(scrollHotkey.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: Key.scrollHotkey) }
+    public var scrollingHotkey: KeyCombo? {
+        didSet { store(scrollingHotkey, forKey: Key.scrollingHotkey) }
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -71,16 +69,16 @@ public final class AppSettings {
         controlShift4Copies = defaults.string(forKey: Key.controlShift4Copies).flatMap(CopyKind.init(rawValue:)) ?? .defaultLink
         folderWatch = defaults.string(forKey: Key.folderWatch).flatMap(FolderWatchMode.init(rawValue:)) ?? .auto
         excludedBundleIDs = defaults.stringArray(forKey: Key.excludedBundleIDs) ?? Self.defaultExcludedBundleIDs
-        if let data = defaults.data(forKey: Key.hotkey) {
-            hotkey = try? JSONDecoder().decode(KeyCombo.self, from: data)
-        } else {
-            hotkey = .controlShift4
-        }
-        scrollHotkey = Self.combo(defaults, Key.scrollHotkey, default: .controlShiftS)
+        hotkey = Self.storedCombo(defaults, Key.hotkey, default: .controlShift4)
+        scrollingHotkey = Self.storedCombo(defaults, Key.scrollingHotkey, default: .controlShiftS)
+    }
+
+    private func store(_ combo: KeyCombo?, forKey key: String) {
+        defaults.set(combo.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: key)
     }
 
     /// A stored shortcut: missing means the default, an empty value means turned off.
-    private static func combo(_ defaults: UserDefaults, _ key: String, default value: KeyCombo) -> KeyCombo? {
+    private static func storedCombo(_ defaults: UserDefaults, _ key: String, default value: KeyCombo) -> KeyCombo? {
         guard let data = defaults.data(forKey: key) else { return value }
         return try? JSONDecoder().decode(KeyCombo.self, from: data)
     }

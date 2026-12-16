@@ -32,12 +32,11 @@ public struct VisionAnalyzer: ImageAnalyzing {
     }
 
     private static func run(_ image: CGImage) -> ImageAnalysis {
-        let tiles = tiles(height: image.height, width: image.width)
+        let tiles = tiles(width: image.width, height: image.height)
         var lines: [String] = []
         for tile in tiles {
-            let crop = tiles.count == 1 ? image
-                : image.cropping(to: CGRect(x: 0, y: tile.crop.lowerBound, width: image.width, height: tile.crop.count))
-            guard let crop else { continue }
+            guard let crop = image.cropping(to: CGRect(x: 0, y: tile.crop.lowerBound, width: image.width,
+                                                       height: tile.crop.count)) else { continue }
             let text = VNRecognizeTextRequest()
             text.recognitionLevel = .accurate
             text.usesLanguageCorrection = true
@@ -49,14 +48,13 @@ public struct VisionAnalyzer: ImageAnalyzing {
                 let row = Double(tile.crop.lowerBound) + (1 - obs.boundingBox.midY) * Double(tile.crop.count)
                 return tile.owned.contains(Int(row)) ? (row, string) : nil
             }
-            lines += tiles.count == 1 ? found.map(\.text) : found.sorted { $0.row < $1.row }.map(\.text)
+            lines += found.sorted { $0.row < $1.row }.map(\.text)
         }
 
         // Classification looks at the top of a tall image (the whole of a normal one).
         let classify = VNClassifyImageRequest()
         let top = tiles[0].crop
-        let head = tiles.count == 1 ? image : image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: top.count))
-        if let head { try? VNImageRequestHandler(cgImage: head, options: [:]).perform([classify]) }
+        if let head = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: top.count)) { try? VNImageRequestHandler(cgImage: head, options: [:]).perform([classify]) }
         let tags = (classify.results ?? [])
             .filter { $0.confidence >= tagConfidence }
             .sorted { $0.confidence > $1.confidence }
@@ -68,9 +66,10 @@ public struct VisionAnalyzer: ImageAnalyzing {
     /// Rows past each tile's own that it also reads, so a line crossing a seam is whole in one tile.
     static let tileOverlap = 64
 
-    /// Vision reads very tall images poorly, so they're read in tiles about as tall as they are
-    /// wide (at least 1,000 px). Each tile owns a band of rows; the bands cover the image top to bottom.
-    static func tiles(height: Int, width: Int) -> [OCRTile] {
+    /// Vision reads very tall images poorly. An image up to twice as tall as `max(width, 1000)` is
+    /// read whole; a taller one in tiles that tall. Each tile owns a band of rows; the bands cover
+    /// the image top to bottom.
+    static func tiles(width: Int, height: Int) -> [OCRTile] {
         let side = max(width, 1000)
         guard height > 2 * side else { return [OCRTile(crop: 0 ..< height, owned: 0 ..< height)] }
         return stride(from: 0, to: height, by: side).map { lo in

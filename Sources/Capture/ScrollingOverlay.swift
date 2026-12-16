@@ -1,6 +1,7 @@
 import AppKit
 
-/// A borderless panel that can take key status (borderless windows can't by default).
+/// A borderless panel that can take key status (borderless windows can't by default). Used by
+/// the selection overlay and the scrolling capture panel.
 final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -90,12 +91,13 @@ private final class SelectionView: NSView {
             path.append(NSBezierPath(rect: selection))
             path.windingRule = .evenOdd
         }
-        NSColor.black.withAlphaComponent(ScrollingStyle.dim).setFill()
+        NSColor.black.withAlphaComponent(DesignTokens.scrollingDim).setFill()
         path.fill()
         if let selection {
-            ScrollingStyle.accent.setStroke()
-            let border = NSBezierPath(rect: selection.insetBy(dx: -1, dy: -1))
-            border.lineWidth = ScrollingStyle.border
+            NSColor(DesignTokens.accent).setStroke()
+            let inset = -DesignTokens.scrollingBorder / 2
+            let border = NSBezierPath(rect: selection.insetBy(dx: inset, dy: inset))
+            border.lineWidth = DesignTokens.scrollingBorder
             border.stroke()
         }
     }
@@ -139,20 +141,13 @@ private final class DimView: NSView {
         let path = NSBezierPath(rect: bounds)
         path.append(NSBezierPath(rect: area))
         path.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(ScrollingStyle.dim).setFill()
+        NSColor.black.withAlphaComponent(DesignTokens.scrollingDim).setFill()
         path.fill()
         // Drawn just outside the area, so it never shows in the frames.
-        ScrollingStyle.accent.setStroke()
-        let inset = -ScrollingStyle.border / 2
+        NSColor(DesignTokens.accent).setStroke()
+        let inset = -DesignTokens.scrollingBorder / 2
         let border = NSBezierPath(rect: area.insetBy(dx: inset, dy: inset))
-        border.lineWidth = ScrollingStyle.border
+        border.lineWidth = DesignTokens.scrollingBorder
         border.stroke()
     }
-}
-
-/// AppKit values for the overlays, matching DesignTokens.
-enum ScrollingStyle {
-    static let dim: CGFloat = 0.3
-    static let border: CGFloat = 2
-    static let accent = NSColor(DesignTokens.accent)
 }

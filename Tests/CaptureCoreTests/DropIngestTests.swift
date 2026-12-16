@@ -19,7 +19,7 @@ struct DropIngestTests {
     @Test func oneDroppedImageCopiesItsLinkWhenUploaded() async {
         let h = EngineHarness()
         await h.engine.ingestDropped([image(1, name: "a.png")], skipped: 0, failedDownloads: 0, frontmost: nil)
-        #expect(h.engine.hudMessage == HUD.dropUploading)
+        #expect(h.engine.hudMessage == HUD.uploadingWillCopy)
         #expect(h.clipboardString == nil)
         h.advance(5)
         await h.upload()

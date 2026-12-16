@@ -152,4 +152,50 @@ struct StitcherTests {
         let size = try #require(Fixtures.size(of: png))
         #expect(size.width == 64 && size.height == 200)
     }
+
+    /// Mostly blank content: blocks of 10 rows, each 4 shared "separator" rows plus unique rows.
+    private func sparsePage(uniqueRows: Int = 6) -> Page {
+        let width = 40
+        var page = Page(width: width, rows: 600, seed: 12, blank: [0 ..< 600])
+        let sep = Page(width: width, rows: 4, seed: 13).rows
+        let unique = Page(width: width, rows: 600, seed: 14).rows
+        for start in stride(from: 0, to: 590, by: 120) {
+            for k in 0 ..< 4 { page.rows[start + k] = sep[k] }
+            for k in 0 ..< uniqueRows { page.rows[start + 4 + k] = unique[start + k] }
+        }
+        return page
+    }
+
+    @Test func sparseFlickIsAGap() {
+        let page = sparsePage()
+        let s = Stitcher(width: 40, height: 200)
+        s.add(page.frame(at: 0, height: 200))
+        // Every non-blank row of the first frame has left the area: it must say so, not stay "unchanged".
+        #expect(s.add(page.frame(at: 250, height: 200)) == .lost)
+        #expect(s.hasGap)
+    }
+
+    @Test func repeatedElementDoesNotAlias() {
+        let page = sparsePage(uniqueRows: 3)
+        let s = Stitcher(width: 40, height: 150)
+        s.add(page.frame(at: 0, height: 150))
+        // Only the shared separator overlaps: placing it by the separator would be wrong.
+        let outcome = s.add(page.frame(at: 140, height: 150))
+        #expect(outcome == .lost)
+        #expect(s.height == 150)
+    }
+
+    @Test func translucentFooterAppearsOnceAndContentIsClean() {
+        let page = Page(width: 48, rows: 900, seed: 15)
+        let bodyHeight = 134
+        // A frosted footer: the content under it shows through, so its rows change as you scroll.
+        func frame(_ o: Int) -> StitchFrame {
+            let footer = page.rows[(o + bodyHeight) ..< (o + bodyHeight + 16)].map { $0.map { $0 ^ 0x80 } }
+            return page.frame(at: o, height: 150, footer: footer)
+        }
+        let s = Stitcher(width: 48, height: 150)
+        for o in stride(from: 0, through: 500, by: 50) { s.add(frame(o)) }
+        let footer = page.rows[(500 + bodyHeight) ..< (500 + bodyHeight + 16)].flatMap { $0.map { $0 ^ 0x80 } }
+        #expect(s.pixels == page.pixels(0 ..< 500 + bodyHeight) + footer)
+    }
 }
