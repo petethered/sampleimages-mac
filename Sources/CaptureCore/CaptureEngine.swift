@@ -5,6 +5,15 @@ import os
 
 /// Ties the pieces together: turns captured bytes into a stored, analysed, queued capture,
 /// and carries out the copy buttons.
+/// When a Control-Shift-4 style capture's link goes on the clipboard.
+public enum LinkCopy: Sendable {
+    /// If the upload finishes within `CaptureEngine.hotkeyCopyWindow` (Control-Shift-4).
+    case withinWindow
+    /// Whenever the upload finishes, unless something else was copied since (scrolling capture,
+    /// whose upload can take longer than the window).
+    case whenUploaded
+}
+
 @MainActor
 @Observable
 public final class CaptureEngine {
@@ -95,7 +104,7 @@ public final class CaptureEngine {
     /// the bytes aren't a usable image or the same image is being ingested right now.
     @discardableResult
     public func ingest(_ data: Data, source: CaptureSource, frontmost: FrontApp?, filename: String?,
-                       sourceURL: String? = nil) async -> UUID? {
+                       sourceURL: String? = nil, copyLink: LinkCopy = .withinWindow) async -> UUID? {
         let now = clock()
         let normalized: NormalizedImage
         do {
@@ -123,13 +132,19 @@ public final class CaptureEngine {
         // clipboard and drops only when macOS marked the image as one.
         let kind: CaptureKind = (source == .folder || source == .hotkey || normalized.isScreenshot) ? .screenshot : .clipboard
         let id = UUID()
+        let copyBy: Date? = switch (source, copyLink) {
+        case (.hotkey, .withinWindow): now.addingTimeInterval(Self.hotkeyCopyWindow)
+        case (.hotkey, .whenUploaded): .distantFuture
+        default: nil
+        }
         let meta = CaptureMeta(kind: kind, createdAt: Int(now.timeIntervalSince1970), app: context.app,
                                window: context.window, url: sourceURL ?? context.url, ocr: analysis.ocr, tags: analysis.tags,
                                filename: filename).truncated()
         let record = CaptureRecord(id: id, createdAt: now, kind: kind, source: source, meta: meta,
                                    pixelHash: normalized.pixelHash, imageFile: "\(id.uuidString).\(normalized.ext)",
                                    thumbFile: "\(id.uuidString).jpg", mime: normalized.mime, status: .queued,
-                                   copyURLWhenUploadedBy: source == .hotkey ? now.addingTimeInterval(Self.hotkeyCopyWindow) : nil)
+                                   copyURLWhenUploadedBy: copyBy,
+                                   copyUnlessClipboardChangedFrom: source == .hotkey && copyLink == .whenUploaded ? writer.changeCount : nil)
         do {
             try await store.add(record, image: normalized.data, thumb: thumb)
         } catch {
@@ -269,7 +284,8 @@ public final class CaptureEngine {
     public func hotkeyDeadlinePassed(_ id: UUID) async {
         guard let record = await store.record(id: id), record.copyURLWhenUploadedBy != nil else { return }
         switch record.status {
-        case .queued, .uploading: announce(HUDMessage.stillUploadingLink)
+        case .queued, .uploading:
+            announce(record.copyUnlessClipboardChangedFrom == nil ? HUDMessage.stillUploadingLink : HUDMessage.dropUploading)
         case .uploaded, .failed, .held: break
         }
     }
@@ -297,7 +313,8 @@ public final class CaptureEngine {
         switch record.status {
         case .uploaded:
             await clearCopyDeadline(record.id)
-            if clock() <= deadline {
+            let clipboardChanged = record.copyUnlessClipboardChangedFrom.map { $0 != writer.changeCount } ?? false
+            if clock() <= deadline, !clipboardChanged {
                 await copy(settings.controlShift4Copies, id: record.id)
             } else {
                 announce(HUDMessage.linkReady)

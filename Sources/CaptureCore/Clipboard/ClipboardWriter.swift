@@ -15,6 +15,9 @@ public final class ClipboardWriter {
         self.onWrite = onWrite
     }
 
+    /// Bumps on every clipboard write, by anyone.
+    public var changeCount: Int { pasteboard.changeCount }
+
     public func copyImage(_ png: Data) {
         write { $0.setData(png, forType: .png) }
     }

@@ -115,6 +115,33 @@ struct CaptureEngineTests {
         #expect(h.engine.records.first?.copyURLWhenUploadedBy == nil)
     }
 
+    @Test func scrollingLinkCopiedAfterLongUpload() async {
+        let h = EngineHarness()
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded)
+        h.advance(300)
+        await h.upload()
+        #expect(h.clipboardString == RemoteCapture.sample().url)
+        #expect(h.engine.hudMessage == "✓ Link copied")
+    }
+
+    @Test func scrollingLinkNotCopiedAfterClipboardChanged() async {
+        let h = EngineHarness()
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded)
+        h.pasteboard.clearContents()
+        h.pasteboard.setString("other", forType: .string)
+        await h.upload()
+        #expect(h.clipboardString == "other")
+        #expect(h.engine.hudMessage == "Link ready in SampleImages")
+    }
+
+    @Test func scrollingStillUploadingSaysItWillCopy() async throws {
+        let h = EngineHarness()
+        let id = try #require(await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil,
+                                                    copyLink: .whenUploaded))
+        await h.engine.hotkeyDeadlinePassed(id)
+        #expect(h.engine.hudMessage == "Uploading… the link will be copied when it's done")
+    }
+
     @Test func hotkeyCopiesChosenKind() async {
         let h = EngineHarness()
         h.settings.controlShift4Copies = .shareLink

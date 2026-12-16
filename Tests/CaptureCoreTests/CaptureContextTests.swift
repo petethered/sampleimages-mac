@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import CaptureCore
@@ -94,5 +95,28 @@ struct CaptureContextTests {
         let start = ContinuousClock.now
         #expect(await OsascriptRunner().run("delay 10", timeout: .milliseconds(300)) == nil)
         #expect(ContinuousClock.now - start < .seconds(3))
+    }
+
+    @Test func explicitWindowTitleWins() async {
+        let app = FrontApp(name: "TextEdit", bundleID: "com.apple.TextEdit", pid: 9, windowTitle: "Doc")
+        let context = await provider(FakeScripts(reply: nil)).context(for: app)
+        #expect(context.window == "Doc")
+    }
+
+    @Test func windowUnderPointSkipsOwnAndOtherLayers() {
+        func window(_ pid: pid_t, layer: Int, title: String, _ rect: CGRect) -> [String: Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowName as String: title,
+             kCGWindowBounds as String: ["X": rect.minX, "Y": rect.minY, "Width": rect.width, "Height": rect.height]]
+        }
+        let windows = [
+            window(1, layer: 0, title: "Own", CGRect(x: 0, y: 0, width: 800, height: 800)),
+            window(2, layer: 25, title: "Status", CGRect(x: 0, y: 0, width: 800, height: 800)),
+            window(3, layer: 0, title: "Elsewhere", CGRect(x: 900, y: 0, width: 300, height: 300)),
+            window(4, layer: 0, title: "Target", CGRect(x: 100, y: 100, width: 600, height: 600)),
+        ]
+        let found = ContextProvider.windowUnder(CGPoint(x: 300, y: 300), in: windows, excludingPID: 1)
+        #expect(found?.pid == 4)
+        #expect(found?.title == "Target")
+        #expect(ContextProvider.windowUnder(CGPoint(x: 2000, y: 2000), in: windows, excludingPID: 1) == nil)
     }
 }

@@ -37,14 +37,19 @@ public struct CaptureRecord: Codable, Sendable, Identifiable, Equatable {
     public var remoteFetchedAt: Date?
     /// Control-Shift-4 only: copy the link if the upload finishes by this time.
     public var copyURLWhenUploadedBy: Date?
+    /// Scrolling capture only: the clipboard's change count when it finished. The link is copied
+    /// whenever the upload finishes, unless something else was copied since.
+    public var copyUnlessClipboardChangedFrom: Int?
 
     public init(id: UUID, createdAt: Date, kind: CaptureKind, source: CaptureSource, meta: CaptureMeta,
                 pixelHash: String, imageFile: String, thumbFile: String, mime: String, status: UploadStatus,
-                remote: RemoteCapture? = nil, remoteFetchedAt: Date? = nil, copyURLWhenUploadedBy: Date? = nil) {
+                remote: RemoteCapture? = nil, remoteFetchedAt: Date? = nil, copyURLWhenUploadedBy: Date? = nil,
+                copyUnlessClipboardChangedFrom: Int? = nil) {
         self.id = id; self.createdAt = createdAt; self.kind = kind; self.source = source; self.meta = meta
         self.pixelHash = pixelHash; self.imageFile = imageFile; self.thumbFile = thumbFile; self.mime = mime
         self.status = status; self.remote = remote; self.remoteFetchedAt = remoteFetchedAt
         self.copyURLWhenUploadedBy = copyURLWhenUploadedBy
+        self.copyUnlessClipboardChangedFrom = copyUnlessClipboardChangedFrom
     }
 
     /// Still owed an upload attempt (or waiting on one), so it must not be pruned.

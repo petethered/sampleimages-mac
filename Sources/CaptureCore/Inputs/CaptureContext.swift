@@ -19,9 +19,12 @@ public struct FrontApp: Sendable, Equatable {
     public var name: String?
     public var bundleID: String?
     public var pid: pid_t
+    /// The window the capture came from, when it's known (a scrolling capture's area);
+    /// otherwise the app's frontmost window is used.
+    public var windowTitle: String?
 
-    public init(name: String?, bundleID: String?, pid: pid_t) {
-        self.name = name; self.bundleID = bundleID; self.pid = pid
+    public init(name: String?, bundleID: String?, pid: pid_t, windowTitle: String? = nil) {
+        self.name = name; self.bundleID = bundleID; self.pid = pid; self.windowTitle = windowTitle
     }
 
     @MainActor
@@ -103,7 +106,7 @@ public struct ContextProvider: Sendable {
         if let id = app.bundleID, let script = Self.browserScript(bundleID: id) {
             url = await withTimeout { await scripts.run(script, timeout: timeout) }.flatMap(Self.webURL)
         }
-        return CaptureContext(app: app.name, bundleID: app.bundleID, window: windowTitle(app.pid), url: url)
+        return CaptureContext(app: app.name, bundleID: app.bundleID, window: app.windowTitle ?? windowTitle(app.pid), url: url)
     }
 
     public static func browserScript(bundleID: String) -> String? {
@@ -126,6 +129,20 @@ public struct ContextProvider: Sendable {
                 && (w[kCGWindowLayer as String] as? Int) == 0
                 && !((w[kCGWindowName as String] as? String) ?? "").isEmpty
         }?[kCGWindowName as String] as? String
+    }
+
+    /// The frontmost normal window (layer 0) containing `point`, in CGWindowList's top-left global
+    /// coordinates, from a front-to-back window list. Skips `excludingPID` (this app's own windows).
+    public static func windowUnder(_ point: CGPoint, in windows: [[String: Any]], excludingPID: pid_t) -> (pid: pid_t, title: String?)? {
+        for w in windows {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != excludingPID,
+                  (w[kCGWindowLayer as String] as? Int) == 0,
+                  let boundsDict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict), bounds.contains(point) else { continue }
+            let title = (w[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return (pid, title)
+        }
+        return nil
     }
 
     /// Keeps only http(s) addresses ("missing value" and other script output are dropped).
