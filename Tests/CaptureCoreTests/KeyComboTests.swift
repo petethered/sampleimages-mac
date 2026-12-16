@@ -46,4 +46,26 @@ struct KeyComboTests {
         AppSettings(defaults: defaults).hotkey = nil
         #expect(AppSettings(defaults: defaults).hotkey == nil)
     }
+
+    @Test func controlShiftSDisplay() {
+        #expect(KeyCombo.controlShiftS.display == "⌃⇧S")
+        #expect(KeyCombo.escape.keyCode == UInt32(kVK_Escape))
+        #expect(KeyCombo.escape.modifiers == 0)
+    }
+
+    @Test @MainActor func scrollHotkeyDefaultsPersistsAndTurnsOff() {
+        let defaults = UserDefaults(suiteName: "capture-tests-\(UUID().uuidString)")!
+        #expect(AppSettings(defaults: defaults).scrollHotkey == .controlShiftS)
+        AppSettings(defaults: defaults).scrollHotkey = nil
+        #expect(AppSettings(defaults: defaults).scrollHotkey == nil)
+        let custom = KeyCombo(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(cmdKey | shiftKey))
+        AppSettings(defaults: defaults).scrollHotkey = custom
+        #expect(AppSettings(defaults: defaults).scrollHotkey == custom)
+        #expect(AppSettings(defaults: defaults).hotkey == .controlShift4)
+    }
+
+    @Test @MainActor func hotkeysHaveDistinctIDs() {
+        let a = GlobalHotkey {}, b = GlobalHotkey {}
+        #expect(a.hotkeyID != b.hotkeyID)
+    }
 }

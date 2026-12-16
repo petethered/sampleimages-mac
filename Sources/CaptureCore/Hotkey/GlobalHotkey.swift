@@ -9,9 +9,15 @@ public final class GlobalHotkey {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private static let signature: OSType = 0x4350_5452 // "CPTR"
+    private static var nextID: UInt32 = 1
+    /// Each instance's own id: with several shortcuts registered, every handler sees every
+    /// press with this app's signature, and only the matching id may act on it.
+    let hotkeyID: UInt32
 
     public init(onPress: @escaping () -> Void) {
         self.onPress = onPress
+        hotkeyID = Self.nextID
+        Self.nextID += 1
     }
 
     /// Registers `combo`, replacing any earlier one. False if the system refuses it
@@ -21,7 +27,7 @@ public final class GlobalHotkey {
         unregister()
         installHandlerIfNeeded()
         var ref: EventHotKeyRef?
-        let id = EventHotKeyID(signature: Self.signature, id: 1)
+        let id = EventHotKeyID(signature: Self.signature, id: hotkeyID)
         let status = RegisterEventHotKey(combo.keyCode, combo.modifiers, id, GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else { return false }
         hotKey = ref
@@ -42,8 +48,8 @@ public final class GlobalHotkey {
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard id.signature == GlobalHotkey.signature else { return OSStatus(eventNotHandledErr) }
             let hotkey = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
+            guard id.signature == GlobalHotkey.signature, id.id == hotkey.hotkeyID else { return OSStatus(eventNotHandledErr) }
             // Carbon delivers application events on the main thread.
             MainActor.assumeIsolated { hotkey.onPress() }
             return noErr

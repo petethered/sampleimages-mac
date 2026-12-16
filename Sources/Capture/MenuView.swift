@@ -67,6 +67,11 @@ struct MenuView: View {
         HStack(spacing: DesignTokens.space10) {
             Text("SampleImages").font(DesignTokens.title)
             Spacer()
+            // Here rather than the footer, which has no room for a fifth link.
+            IconButton(symbol: "arrow.up.and.down.text.horizontal", label: scrollingHelp) {
+                NSApp.keyWindow?.close()
+                model.startScrollingCapture()
+            }
             HStack(spacing: DesignTokens.space6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
                 TextField("Search text in captures", text: $query)
@@ -105,6 +110,10 @@ struct MenuView: View {
         .padding(.vertical, DesignTokens.space8)
         .background(DesignTokens.accentWash)
         .padding(.bottom, DesignTokens.space10)
+    }
+
+    private var scrollingHelp: String {
+        model.settings.scrollHotkey.map { "Scrolling capture (\($0.display))" } ?? "Scrolling capture"
     }
 
     private var footer: some View {

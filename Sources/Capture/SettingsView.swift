@@ -352,15 +352,10 @@ private struct ShortcutPane: View {
 
     var body: some View {
         SettingsGrid {
-            SettingsRow(label: "Capture shortcut") {
-                ShortcutRecorder(current: settings.hotkey, onStart: { model.pauseHotkey() }) { combo in
-                    if combo == settings.hotkey { model.resumeHotkey() } else { model.setHotkey(combo) }
-                }
-                if let message = model.shortcutMessage {
-                    Text(message).foregroundStyle(DesignTokens.problem).font(DesignTokens.meta)
-                }
-                Hint("Shows the same crosshair as ⌘⇧4, then copies once the upload finishes.")
-            }
+            shortcutRow(.capture, current: settings.hotkey,
+                        hint: "Shows the same crosshair as ⌘⇧4, then copies once the upload finishes.")
+            shortcutRow(.scrollingCapture, current: settings.scrollHotkey,
+                        hint: "Drag an area, then scroll. Done or ↩ finishes, Esc cancels.")
             SettingsRow(label: "It copies") {
                 Picker("", selection: $settings.controlShift4Copies) {
                     Text("Link").tag(CopyKind.defaultLink)
@@ -372,6 +367,18 @@ private struct ShortcutPane: View {
                 .fixedSize()
                 Hint(copyHint)
             }
+        }
+    }
+
+    private func shortcutRow(_ action: ShortcutAction, current: KeyCombo?, hint: String) -> some View {
+        SettingsRow(label: action.label) {
+            ShortcutRecorder(current: current, onStart: { model.pauseHotkey(action) }) { combo in
+                if combo == current { model.resumeHotkey(action) } else { model.setHotkey(combo, for: action) }
+            }
+            if let message = model.shortcutMessage(for: action) {
+                Text(message).foregroundStyle(DesignTokens.problem).font(DesignTokens.meta)
+            }
+            Hint(hint)
         }
     }
 

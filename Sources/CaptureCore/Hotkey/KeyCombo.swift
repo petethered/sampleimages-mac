@@ -13,6 +13,10 @@ public struct KeyCombo: Codable, Equatable, Sendable {
     }
 
     public static let controlShift4 = KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(controlKey | shiftKey))
+    /// The scrolling capture default.
+    public static let controlShiftS = KeyCombo(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | shiftKey))
+    /// Esc on its own: only ever registered for the length of a scrolling capture.
+    public static let escape = KeyCombo(keyCode: UInt32(kVK_Escape), modifiers: 0)
 
     /// A combo from a key press, or nil without ⌃, ⌥ or ⌘ (Shift alone would steal typing).
     public init?(keyCode: UInt32, flags: NSEvent.ModifierFlags) {

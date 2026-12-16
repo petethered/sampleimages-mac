@@ -32,6 +32,7 @@ public final class AppSettings {
         static let folderWatch = "folderWatch"
         static let excludedBundleIDs = "excludedBundleIDs"
         static let hotkey = "hotkey"
+        static let scrollHotkey = "scrollHotkey"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -58,6 +59,11 @@ public final class AppSettings {
         }
     }
 
+    /// The scrolling capture shortcut; nil when the user turned it off.
+    public var scrollHotkey: KeyCombo? {
+        didSet { defaults.set(scrollHotkey.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: Key.scrollHotkey) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         apiBase = defaults.string(forKey: Key.apiBase).flatMap(URL.init(string:)) ?? Self.defaultAPIBase
@@ -70,5 +76,12 @@ public final class AppSettings {
         } else {
             hotkey = .controlShift4
         }
+        scrollHotkey = Self.combo(defaults, Key.scrollHotkey, default: .controlShiftS)
+    }
+
+    /// A stored shortcut: missing means the default, an empty value means turned off.
+    private static func combo(_ defaults: UserDefaults, _ key: String, default value: KeyCombo) -> KeyCombo? {
+        guard let data = defaults.data(forKey: key) else { return value }
+        return try? JSONDecoder().decode(KeyCombo.self, from: data)
     }
 }

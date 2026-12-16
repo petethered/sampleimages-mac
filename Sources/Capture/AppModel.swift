@@ -5,6 +5,19 @@ import ServiceManagement
 import SystemConfiguration
 import os
 
+/// The app's global shortcuts.
+enum ShortcutAction: CaseIterable {
+    case capture, scrollingCapture
+
+    /// As the Settings row names it.
+    var label: String {
+        switch self {
+        case .capture: "Capture shortcut"
+        case .scrollingCapture: "Scrolling capture shortcut"
+        }
+    }
+}
+
 /// Builds the app's object graph once at launch and holds the state the views show.
 @MainActor
 @Observable
@@ -26,9 +39,9 @@ final class AppModel {
     private(set) var signingIn = false
     private(set) var screenshotSettings = ScreenshotSettings.current()
     private(set) var folderWatching = false
-    /// Shown in Settings next to the shortcut recorder.
-    private(set) var shortcutMessage: String?
-    /// Shown in the menu when the saved shortcut couldn't be registered at launch.
+    /// Shown in Settings next to each shortcut recorder.
+    private(set) var shortcutMessages: [ShortcutAction: String] = [:]
+    /// Shown in the menu when a saved shortcut couldn't be registered at launch.
     private(set) var shortcutUnavailable: String?
 
     @ObservationIgnored private let api: APIClient
@@ -38,7 +51,7 @@ final class AppModel {
     @ObservationIgnored private var pasteboardWatcher: PasteboardWatcher!
     @ObservationIgnored private var folderWatcher: FolderWatcher?
     @ObservationIgnored private var watchedFolder: URL?
-    @ObservationIgnored private var hotkey: GlobalHotkey!
+    @ObservationIgnored private var hotkeys: [ShortcutAction: GlobalHotkey] = [:]
     @ObservationIgnored private let interactive: InteractiveCapture
     @ObservationIgnored private let writer: ClipboardWriter
     @ObservationIgnored private var timers: [Timer] = []
@@ -75,14 +88,17 @@ final class AppModel {
             self?.ingest(data, source: .clipboard, filename: nil)
         }
         watcherRef = pasteboardWatcher
-        hotkey = GlobalHotkey { [weak self] in self?.interactiveCapture() }
+        hotkeys[.capture] = GlobalHotkey { [weak self] in self?.interactiveCapture() }
+        hotkeys[.scrollingCapture] = GlobalHotkey { [weak self] in self?.startScrollingCapture() }
         start()
     }
 
     private func start() {
         pasteboardWatcher.start()
-        if let combo = settings.hotkey, !hotkey.register(combo) {
-            shortcutUnavailable = Self.takenMessage(combo)
+        for action in ShortcutAction.allCases {
+            if let combo = combo(for: action), hotkeys[action]?.register(combo) != true {
+                shortcutUnavailable = shortcutUnavailable ?? Self.takenMessage(combo)
+            }
         }
         engine.signedIn = tokens.read() != nil
         refreshFolderWatcher()
@@ -334,21 +350,43 @@ final class AppModel {
         refreshFolderWatcher()
     }
 
-    /// Applies a new shortcut; keeps the old one if the system refuses it.
-    func setHotkey(_ combo: KeyCombo?) {
-        let old = settings.hotkey
+    func combo(for action: ShortcutAction) -> KeyCombo? {
+        switch action {
+        case .capture: settings.hotkey
+        case .scrollingCapture: settings.scrollHotkey
+        }
+    }
+
+    private func store(_ combo: KeyCombo?, for action: ShortcutAction) {
+        switch action {
+        case .capture: settings.hotkey = combo
+        case .scrollingCapture: settings.scrollHotkey = combo
+        }
+    }
+
+    func shortcutMessage(for action: ShortcutAction) -> String? { shortcutMessages[action] }
+
+    /// Applies a new shortcut; keeps the old one if the system refuses it or the other shortcut has it.
+    func setHotkey(_ combo: KeyCombo?, for action: ShortcutAction) {
+        guard let hotkey = hotkeys[action] else { return }
+        let old = self.combo(for: action)
         guard let combo else {
             hotkey.unregister()
-            settings.hotkey = nil
-            shortcutMessage = nil
+            store(nil, for: action)
+            shortcutMessages[action] = nil
+            return
+        }
+        if let other = ShortcutAction.allCases.first(where: { $0 != action && self.combo(for: $0) == combo }) {
+            shortcutMessages[action] = "\(combo.display) is already the \(other.label.lowercased())."
+            if let old { hotkey.register(old) }
             return
         }
         if hotkey.register(combo) {
-            settings.hotkey = combo
-            shortcutMessage = nil
+            store(combo, for: action)
+            shortcutMessages[action] = nil
             shortcutUnavailable = nil
         } else {
-            shortcutMessage = Self.takenMessage(combo)
+            shortcutMessages[action] = Self.takenMessage(combo)
             if let old { hotkey.register(old) }
         }
     }
@@ -357,9 +395,14 @@ final class AppModel {
         "\(combo.display) is taken by another app. Choose another shortcut in Settings."
     }
 
-    /// Stops the shortcut firing while the recorder listens for a new one.
-    func pauseHotkey() { hotkey.unregister() }
-    func resumeHotkey() { if let combo = settings.hotkey { hotkey.register(combo) } }
+    /// Stops a shortcut firing while its recorder listens for a new one.
+    func pauseHotkey(_ action: ShortcutAction) { hotkeys[action]?.unregister() }
+    func resumeHotkey(_ action: ShortcutAction) { if let combo = combo(for: action) { hotkeys[action]?.register(combo) } }
+
+    // MARK: - Scrolling capture
+
+    /// From the shortcut or the menu.
+    func startScrollingCapture() {}
 
     func imageURL(_ r: CaptureRecord) -> URL {
         store.imageURL(for: r)
