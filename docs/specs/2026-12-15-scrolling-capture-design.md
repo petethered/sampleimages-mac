@@ -82,3 +82,12 @@ Pete saw CleanShot X's scrolling capture and wants it in SampleImages: pick an a
 - **Scrolling up works too.** The image grows at whichever end new content appears: start at the bottom of a chat and scroll up, or scroll down, back and on past the start. A sticky header and footer still appear once. (Replaces "frames that moved down are ignored": moving over what's already captured adds nothing.)
 - **The preview shows the whole image**, shrunk to fit a preview about as tall as the area (280–720 pt), not just its bottom.
 
+
+## Changed after Messages failed (1.0.7 and 1.0.8, Pete, 2026-12-16)
+
+- **1.0.7:** rows match fuzzily (rendering noise passes), frames come at up to 60 a second, and a diagnostics switch saves every frame for replay.
+- **1.0.8: the matcher is rebuilt.** Messages still said "Scrolled too far" almost at once. Pete's saved frames showed why: no row ever matches exactly, bubbles are shaded by screen position, a block of columns stays put while the rest scrolls, things change in place, and the app redraws in pieces (half a frame, or some columns, a frame behind). Research found image-based tools that work use registration over the whole picture, not row equality.
+  - The offset now comes from vertical bands that each correlate their edge profile and vote; it's checked row by row only in the columns that agree, with rows matching by colour or by shape.
+  - Half-drawn frames are held back and the next frame used instead; a gap is declared only once it's confirmed (3 frames, or the scrolling stopping).
+  - The user still scrolls and Screen Recording is still the only permission. A scroll-event hint and Vision registration were considered and not needed: every move in Pete's captures that the frames can show was placed exactly.
+  - Pass test: 10 of Pete's 11 Messages captures stitch with no gap; the 11th crossed a blank stretch about a frame tall in one flick, which no image matcher can measure. The Chrome reference frames still stitch byte for byte as before.

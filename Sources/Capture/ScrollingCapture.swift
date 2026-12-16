@@ -242,17 +242,21 @@ final class ScrollingCapture: NSObject {
             return
         }
         let session = self.session
-        if state.hasGap {
-            let keep = confirmKeepingAboveGap()
-            // Esc, sleep or a stream error may have ended the capture while the alert was up.
-            guard isCurrent(session), keep else { return }
-        }
-        // Anything copied from here on wins over the link.
-        let clipboard = NSPasteboard.general.changeCount
         state.finishing = true
-        let stream = self.stream
         Task {
-            try? await stream?.stopCapture()
+            // A frame held back when the scrolling stopped is settled first: it may be a gap.
+            let gap = await sink.settleNow()
+            guard isCurrent(session) else { return }
+            if gap {
+                state.finishing = false
+                let keep = confirmKeepingAboveGap()
+                // Esc, sleep or a stream error may have ended the capture while the alert was up.
+                guard isCurrent(session), keep else { return }
+                state.finishing = true
+            }
+            // Anything copied from here on wins over the link.
+            let clipboard = NSPasteboard.general.changeCount
+            try? await self.stream?.stopCapture()
             let png = await sink.finish()
             // Cancelled while the image was being made: drop it.
             guard isCurrent(session) else { return }

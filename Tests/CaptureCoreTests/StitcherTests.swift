@@ -12,12 +12,13 @@ private struct Page {
         var state = seed &* 0x9E37_79B9_7F4A_7C15 | 1
         rows = (0..<count).map { i in
             if blank.contains(where: { $0.contains(i) }) { return [UInt8](repeating: 255, count: width * 4) }
-            // 64 random bytes tiled across the row: distinct per row, never one colour, cheap to make.
-            let chunk: [UInt8] = (0..<64).map { _ in
+            // 61 random bytes tiled across the row: distinct per row, never one colour, cheap to make.
+            // 61 so bands (16 px wide and up) don't all see the same pixels.
+            let chunk: [UInt8] = (0..<61).map { _ in
                 state ^= state << 13; state ^= state >> 7; state ^= state << 17
                 return UInt8(truncatingIfNeeded: state)
             }
-            return (0..<(width * 4)).map { chunk[$0 % 64] }
+            return (0..<(width * 4)).map { chunk[$0 % 61] }
         }
     }
 
@@ -131,7 +132,11 @@ struct StitcherTests {
         let page = Page(width: 40, rows: 600, seed: 5)
         let s = Stitcher(width: 40, height: 100)
         s.add(page.frame(at: 0, height: 100))
-        #expect(s.add(page.frame(at: 150, height: 100)) == .lost)
+        // A frame that can't be placed is held until it's confirmed: by more like it, or by the
+        // scrolling stopping (`settle`).
+        #expect(s.add(page.frame(at: 150, height: 100)) == .held)
+        #expect(!s.hasGap)
+        #expect(s.settle() == .lost)
         #expect(s.hasGap)
         #expect(s.height == 100)
         #expect(s.add(page.frame(at: 60, height: 100)) == .appended(60))
@@ -173,25 +178,22 @@ struct StitcherTests {
         #expect(!s.hasGap)
     }
 
-    @Test func narrowAreaCapsAt20000() {
+    @Test func capsAt20000OrFiftyMegapixels() {
         #expect(Stitcher.maxHeight(forWidth: 100) == 20_000)
-        let page = Page(width: 100, rows: 25_000, seed: 9)
-        let s = Stitcher(width: 100, height: 200)
-        var last = StitchOutcome.started
-        for offset in stride(from: 0, through: 24_700, by: 110) { last = s.add(page.frame(at: offset, height: 200)) }
-        #expect(s.height == 20_000)
-        #expect(s.reachedLimit)
-        #expect(last == .reachedLimit)
-        #expect(s.pixels == page.pixels(0 ..< 20_000))
+        #expect(Stitcher.maxHeight(forWidth: 2500) == 20_000)
+        #expect(Stitcher.maxHeight(forWidth: 4000) == 12_500)
+        #expect(Stitcher(width: 4000, height: 200).maxHeight == 12_500)
     }
 
-    @Test func wideAreaCapsAt50Megapixels() {
-        #expect(Stitcher.maxHeight(forWidth: 4000) == 12_500)
-        let page = Page(width: 4000, rows: 13_000, seed: 10)
-        let s = Stitcher(width: 4000, height: 200)
-        for offset in stride(from: 0, through: 12_700, by: 190) { s.add(page.frame(at: offset, height: 200)) }
-        #expect(s.height == 12_500)
+    @Test func scrollingDownStopsAtTheCap() {
+        let page = Page(width: 64, rows: 2000, seed: 9)
+        let s = Stitcher(width: 64, height: 200, maxHeight: 1000)
+        var last = StitchOutcome.started
+        for offset in stride(from: 0, through: 1700, by: 110) { last = s.add(page.frame(at: offset, height: 200)) }
+        #expect(s.height == 1000)
         #expect(s.reachedLimit)
+        #expect(last == .reachedLimit)
+        #expect(s.pixels == page.pixels(0 ..< 1000))
     }
 
     @Test func pngHasTheStitchedSize() throws {
@@ -221,7 +223,8 @@ struct StitcherTests {
         let s = Stitcher(width: 40, height: 200)
         s.add(page.frame(at: 0, height: 200))
         // Every non-blank row of the first frame has left the area: it must say so, not stay "unchanged".
-        #expect(s.add(page.frame(at: 250, height: 200)) == .lost)
+        s.add(page.frame(at: 250, height: 200))
+        #expect(s.settle() == .lost)
         #expect(s.hasGap)
     }
 
@@ -230,8 +233,9 @@ struct StitcherTests {
         let s = Stitcher(width: 40, height: 150)
         s.add(page.frame(at: 0, height: 150))
         // Only the shared separator overlaps: placing it by the separator would be wrong.
-        let outcome = s.add(page.frame(at: 140, height: 150))
-        #expect(outcome == .lost)
+        let frame = page.frame(at: 140, height: 150)
+        let outcomes = (0 ..< 4).map { _ in s.add(frame) }
+        #expect(outcomes == [.held, .held, .held, .lost])
         #expect(s.height == 150)
     }
 
@@ -358,6 +362,315 @@ struct StitcherTests {
         for o in stride(from: 0, through: 600, by: 60) { s.add(page.frame(at: o, height: 160, footer: footer)) }
         #expect(!s.hasGap)
         #expect(s.pixels == page.pixels(0 ..< 690) + footer.flatMap { $0 })
+    }
+
+    /// Brightens columns `cols` of rows `rows` by `by` (a bubble shaded as it moves, a hover).
+    private func shaded(_ frame: StitchFrame, rows: Range<Int>, cols: Range<Int>, by: Int) -> StitchFrame {
+        var px = frame.pixels
+        for y in rows { for x in cols { for c in 0 ..< 3 {
+            let k = (y * frame.width + x) * 4 + c
+            px[k] = UInt8(clamping: Int(px[k]) + by)
+        } } }
+        return StitchFrame(width: frame.width, height: frame.height, pixels: px)
+    }
+
+    @Test func inPlaceChangeOverManyRowsIsNotAGap() {
+        // Half the rows change in place (a quarter of the width), then the page scrolls: that's a
+        // change in place, not "scrolled too far".
+        let page = Page(width: 64, rows: 600, seed: 38)
+        let s = Stitcher(width: 64, height: 120)
+        s.add(page.frame(at: 0, height: 120))
+        let changed = shaded(page.frame(at: 0, height: 120), rows: 40 ..< 100, cols: 40 ..< 64, by: 24)
+        #expect(s.add(changed) == .unchanged)
+        #expect(!s.hasGap)
+        for o in stride(from: 30, through: 150, by: 30) {
+            #expect(s.add(page.frame(at: o, height: 120)) == .appended(30))
+        }
+        #expect(s.height == 270)
+        #expect(!s.hasGap)
+    }
+
+    /// Frames of `page` with a block that stays put on screen (columns `cols`, rows `rows`) while
+    /// the page scrolls under it.
+    private func withFloatingBlock(_ frame: StitchFrame, rows: Range<Int>, cols: Range<Int>) -> StitchFrame {
+        let block = Page(width: frame.width, rows: frame.height, seed: 99)
+        var px = frame.pixels
+        for y in rows { for x in cols { for c in 0 ..< 4 {
+            px[(y * frame.width + x) * 4 + c] = block.rows[y][x * 4 + c]
+        } } }
+        return StitchFrame(width: frame.width, height: frame.height, pixels: px)
+    }
+
+    /// The columns outside `cols`, row by row.
+    private func columns(_ pixels: [UInt8], width: Int, outside cols: Range<Int>) -> [UInt8] {
+        var out: [UInt8] = []
+        for row in stride(from: 0, to: pixels.count, by: width * 4) {
+            for x in 0 ..< width where !cols.contains(x) {
+                let k = row + x * 4
+                out += pixels[k ..< k + 4]
+            }
+        }
+        return out
+    }
+
+    @Test func aFloatingBlockThatDoesNotScrollIsOutvoted() {
+        let page = Page(width: 64, rows: 900, seed: 39)
+        let cols = 48 ..< 64
+        let s = Stitcher(width: 64, height: 120)
+        for o in stride(from: 0, through: 300, by: 30) {
+            let outcome = s.add(withFloatingBlock(page.frame(at: o, height: 120), rows: 50 ..< 120, cols: cols))
+            #expect(outcome != .lost)
+        }
+        s.settle()
+        #expect(!s.hasGap)
+        #expect(s.height == 420)
+        #expect(columns(s.pixels, width: 64, outside: cols) == columns(page.pixels(0 ..< 420), width: 64, outside: cols))
+    }
+
+    @Test func noisyFramesUnderAFloatingBlockStitchBothWays() {
+        let page = Page(width: 96, rows: 1200, seed: 40, blank: [300 ..< 330])
+        let cols = 64 ..< 80
+        let s = Stitcher(width: 96, height: 150)
+        var seed: UInt64 = 100
+        let offsets = Array(stride(from: 400, through: 700, by: 50)) + Array(stride(from: 650, through: 100, by: -55))
+        for o in offsets {
+            seed += 1
+            let frame = noisy(withFloatingBlock(page.frame(at: o, height: 150), rows: 40 ..< 150, cols: cols), seed: seed)
+            #expect(s.add(frame) != .lost)
+        }
+        s.settle()
+        #expect(!s.hasGap)
+        #expect(s.height == 750)
+        let expected = columns(page.pixels(100 ..< 850), width: 96, outside: cols)
+        #expect(zip(columns(s.pixels, width: 96, outside: cols), expected).allSatisfy { abs(Int($0) - Int($1)) <= 2 })
+    }
+
+    @Test func aHalfDrawnFrameIsHeld() {
+        // Mid-scroll, the app has redrawn only the top half: the bottom half still shows the last
+        // frame. It's held, not stitched, and the next whole frame places normally.
+        let page = Page(width: 64, rows: 900, seed: 41)
+        let s = Stitcher(width: 64, height: 200)
+        s.add(page.frame(at: 0, height: 200))
+        s.add(page.frame(at: 40, height: 200))
+        let stale = page.frame(at: 40, height: 200).pixels, fresh = page.frame(at: 100, height: 200).pixels
+        let half = 100 * 64 * 4
+        let torn = StitchFrame(width: 64, height: 200, pixels: Array(fresh[0 ..< half] + stale[half...]))
+        #expect(s.add(torn) == .held)
+        #expect(s.add(page.frame(at: 120, height: 200)) == .appended(80))
+        #expect(s.add(page.frame(at: 160, height: 200)) == .appended(40))
+        #expect(s.pixels == page.pixels(0 ..< 360))
+        #expect(!s.hasGap)
+    }
+
+    /// Lines of "text" of uneven height with uneven blank space between, like a real page.
+    private func textPage(width: Int, rows: Int, seed: UInt64) -> Page {
+        var blank: [Range<Int>] = []
+        var y = 0, state: UInt64 = 7
+        while y < rows {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            y += 6 + Int((state >> 60) % 10)
+            let gap = 3 + Int((state >> 50) % 6)
+            blank.append(y ..< y + gap)
+            y += gap
+        }
+        return Page(width: width, rows: rows, seed: seed, blank: blank)
+    }
+
+    /// Inverts every fourth pixel of the non-blank rows in `rows`: the lines are where they were,
+    /// but they don't match (a redraw in progress).
+    private func speckled(_ frame: StitchFrame, rows: Range<Int>) -> StitchFrame {
+        var px = frame.pixels
+        let rowBytes = frame.width * 4
+        for r in rows where !px[(r * rowBytes) ..< ((r + 1) * rowBytes)].allSatisfy({ $0 == 255 }) {
+            for x in stride(from: 0, to: frame.width, by: 4) { for c in 0 ..< 3 { px[r * rowBytes + x * 4 + c] ^= 0xFF } }
+        }
+        return StitchFrame(width: frame.width, height: frame.height, pixels: px)
+    }
+
+    @Test func aFrameWithUnfinishedRowsIsHeldThenAGapIfItLasts() {
+        // Mid-scroll, a third of the frame's lines aren't finished (speckled, as if half redrawn):
+        // the bands agree it moved, but the rows don't line up. It's held, up to a point.
+        let page = textPage(width: 128, rows: 900, seed: 44)
+        let s = Stitcher(width: 128, height: 200)
+        s.add(page.frame(at: 0, height: 200))
+        s.add(page.frame(at: 40, height: 200))
+        let frame = speckled(page.frame(at: 100, height: 200), rows: 60 ..< 130)
+        #expect(s.add(frame) == .held)
+        #expect(!s.hasGap)
+        #expect(s.add(page.frame(at: 120, height: 200)) == .appended(80))
+        #expect(s.pixels == page.pixels(0 ..< 320))
+        // Against that reference, the same unfinished frame again and again is a gap after a few.
+        let outcomes = (0 ..< 5).map { _ in s.add(frame) }
+        #expect(outcomes == [.held, .held, .held, .lost, .lost])
+    }
+
+    @Test func settlingPlacesAHeldFrame() {
+        // The last frame before the scrolling stopped was held (half drawn) and nothing came after
+        // it: settling takes it as it is rather than losing it.
+        let page = Page(width: 64, rows: 900, seed: 46)
+        let s = Stitcher(width: 64, height: 200)
+        s.add(page.frame(at: 0, height: 200))
+        s.add(page.frame(at: 40, height: 200))
+        let stale = page.frame(at: 40, height: 200).pixels, fresh = page.frame(at: 100, height: 200).pixels
+        let torn = StitchFrame(width: 64, height: 200, pixels: Array(fresh[0 ..< 100 * 256] + stale[(100 * 256)...]))
+        #expect(s.add(torn) == .held)
+        #expect(s.settle() == .appended(60))
+        #expect(s.settle() == nil)
+        #expect(s.height == 300)
+    }
+
+    @Test func columnsDrawnAFrameApartStillStitch() {
+        // The app draws the right half a frame after the left: each frame's right half is where the
+        // left half was a frame before. A frame that only catches the right half up is held, and
+        // the next one is placed against it.
+        let page = Page(width: 128, rows: 1200, seed: 47)
+        func frame(left: Int, right: Int) -> StitchFrame {
+            let l = page.frame(at: left, height: 200).pixels, r = page.frame(at: right, height: 200).pixels
+            var px = l
+            for y in 0 ..< 200 { px.replaceSubrange((y * 512 + 256) ..< (y * 512 + 512), with: r[(y * 512 + 256) ..< (y * 512 + 512)]) }
+            return StitchFrame(width: 128, height: 200, pixels: px)
+        }
+        let s = Stitcher(width: 128, height: 200)
+        s.add(frame(left: 0, right: 0))
+        let steps = [(40, 0), (40, 40), (100, 40), (100, 100), (170, 100), (170, 170)]
+        for (l, r) in steps { #expect(s.add(frame(left: l, right: r)) != .lost) }
+        s.settle()
+        #expect(!s.hasGap)
+        #expect(s.height == 370)
+        #expect(s.pixels == page.pixels(0 ..< 370))
+    }
+
+    @Test func bodyGrowingIntoTheFooterDoesNotRepeatIt() {
+        // A long move leaves the bottom of the lowest frame unproven (the last frame was blank
+        // there), so it's footer. A later, higher frame proves those rows are content: they move
+        // from the footer to the body, never both.
+        let page = Page(width: 64, rows: 900, seed: 48, blank: [160 ..< 200])
+        let s = Stitcher(width: 64, height: 200)
+        for o in [0, 150, 120] { s.add(page.frame(at: o, height: 200)) }
+        s.settle()
+        #expect(s.height == 350)
+        #expect(s.pixels == page.pixels(0 ..< 350))
+    }
+
+    @Test func bodyGrowingIntoTheHeaderDoesNotRepeatIt() {
+        let page = Page(width: 64, rows: 900, seed: 49, blank: [500 ..< 540])
+        let s = Stitcher(width: 64, height: 200)
+        for o in [500, 350, 380] { s.add(page.frame(at: o, height: 200)) }
+        s.settle()
+        #expect(s.height == 350)
+        #expect(s.pixels == page.pixels(350 ..< 700))
+    }
+
+    @Test func aFrameHeldBeforeTheFirstMoveThenScrolledBack() {
+        // The first move is held (a floating block leaves its columns out), then the page goes back
+        // to the start: the far end is kept, and the next move still lands where it belongs.
+        let page = Page(width: 64, rows: 900, seed: 50)
+        let header = Page(width: 64, rows: 20, seed: 56).rows
+        let cols = 48 ..< 64
+        let s = Stitcher(width: 64, height: 140)
+        for o in [0, 40, 0, 40, 80, 110] {
+            s.add(withFloatingBlock(page.frame(at: o, height: 140, header: header), rows: 70 ..< 140, cols: cols))
+        }
+        s.settle()
+        #expect(s.height == 250)
+        let expected = header.flatMap { $0 } + page.pixels(0 ..< 230)
+        #expect(columns(s.pixels, width: 64, outside: cols) == columns(expected, width: 64, outside: cols))
+    }
+
+    @Test func anInPlaceChangeBeforeTheFirstMoveIsWhatTheImageShows() {
+        // Before anything moves, the whole frame changes in place: the image starts from the new
+        // look, not the first frame's.
+        // (Here: dimmed, as when a sheet darkens the window.)
+        let page = textPage(width: 128, rows: 600, seed: 51)
+        func dimmed(_ frame: StitchFrame) -> StitchFrame {
+            StitchFrame(width: frame.width, height: frame.height, pixels: frame.pixels.enumerated().map { $0 % 4 == 3 ? $1 : $1 / 2 })
+        }
+        let s = Stitcher(width: 128, height: 120)
+        s.add(page.frame(at: 0, height: 120))
+        let redrawn = dimmed(page.frame(at: 0, height: 120))
+        #expect(s.add(redrawn) == .unchanged)
+        #expect(s.add(dimmed(page.frame(at: 30, height: 120))) == .appended(30))
+        #expect(Array(s.pixels.prefix(120 * 512)) == redrawn.pixels)
+    }
+
+    @Test func scrollingUpStopsAtTheCap() {
+        let page = Page(width: 64, rows: 2000, seed: 52)
+        let s = Stitcher(width: 64, height: 100, maxHeight: 500)
+        var last = StitchOutcome.started
+        for o in stride(from: 1500, through: 0, by: -60) { last = s.add(page.frame(at: o, height: 100)) }
+        s.settle()
+        #expect(s.reachedLimit)
+        #expect(last == .reachedLimit)
+        #expect(s.height == 500)
+        #expect(s.pixels == page.pixels(1100 ..< 1600))
+    }
+
+    @Test func framesThatChangeNothingDontUseUpTheHolds() {
+        // A frame that can't be placed is held; the frames after it show nothing new. That mustn't
+        // count against later frames: the next unplaced one is held too, not a gap.
+        let page = Page(width: 64, rows: 600, seed: 53)
+        let junk = Page(width: 64, rows: 120, seed: 54).frame(at: 0, height: 120)
+        let s = Stitcher(width: 64, height: 120)
+        let start = page.frame(at: 0, height: 120)
+        s.add(start)
+        for _ in 0 ..< 4 {
+            #expect(s.add(junk) == .held)
+            #expect(s.add(start) == .unchanged)
+        }
+        #expect(!s.hasGap)
+    }
+
+    @Test func aHeldFrameKeepsOnlyWhatItShows() {
+        // A half-drawn frame went furthest, then the scrolling turned back: only rows it shows as
+        // content are kept, not its stale half.
+        let page = Page(width: 64, rows: 900, seed: 55)
+        let s = Stitcher(width: 64, height: 200)
+        s.add(page.frame(at: 0, height: 200))
+        s.add(page.frame(at: 40, height: 200))
+        let stale = page.frame(at: 40, height: 200).pixels, fresh = page.frame(at: 100, height: 200).pixels
+        let torn = StitchFrame(width: 64, height: 200, pixels: Array(fresh[0 ..< 100 * 256] + stale[(100 * 256)...]))
+        #expect(s.add(torn) == .held)
+        s.add(page.frame(at: 80, height: 200))
+        s.settle()
+        #expect(s.pixels == page.pixels(0 ..< 280))
+    }
+
+    @Test func blankRowsInsideABorderAreNotHalfDrawn() {
+        // A bordered box with blank lines: those rows look alike, so they're unchanged in place
+        // after a move. That's not a half-drawn frame.
+        var page = Page(width: 64, rows: 900, seed: 42)
+        var bordered = [UInt8](repeating: 255, count: 64 * 4)
+        for c in 0 ..< 3 { bordered[c] = 0; bordered[4 + c] = 0; bordered[63 * 4 + c] = 0; bordered[62 * 4 + c] = 0 }
+        for r in 200 ..< 320 { page.rows[r] = bordered }
+        let s = Stitcher(width: 64, height: 200)
+        for o in stride(from: 0, through: 500, by: 25) {
+            #expect(s.add(page.frame(at: o, height: 200)) != .lost)
+        }
+        #expect(s.pixels == page.pixels(0 ..< 700))
+    }
+
+    /// A mostly blank page: short runs of content at uneven spacing, blank in between.
+    private func scatteredPage() -> Page {
+        let gaps = [90, 140, 70, 160, 110, 130, 80, 150, 100, 120, 170, 60, 140, 90, 130]
+        var blank: [Range<Int>] = []
+        var y = 8
+        for gap in gaps {
+            blank.append(y ..< y + gap)
+            y += gap + 8
+        }
+        return Page(width: 64, rows: y + 400, seed: 43, blank: blank)
+    }
+
+    @Test func longFlickAcrossAMostlyBlankPage() {
+        // Flicked fast: the blank rows at the same place in both frames can't be shown to move, so
+        // the chrome errs tall, yet the new rows must still be added.
+        let page = scatteredPage()
+        let s = Stitcher(width: 64, height: 400)
+        for o in [0, 12, 240, 500, 760, 1010, 1220] {
+            #expect(s.add(page.frame(at: o, height: 400)) != .lost)
+        }
+        #expect(!s.hasGap)
+        #expect(s.pixels == page.pixels(0 ..< 1620))
     }
 
     @Test func aFrameSavesAsPNG() throws {

@@ -27,6 +27,10 @@ final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
     private var lastPublished = Date.distantPast
     private var moved = false
     private var refreshScheduled = false
+    /// Settles the stitcher once frames stop: a frame it held back is then used or called a gap.
+    private var settleWork: DispatchWorkItem?
+    /// Frames stop coming when the scrolling (and drawing) does; this long without one means that.
+    static let settleDelay: TimeInterval = 0.25
     /// Preview refreshes at most this often (gap and limit changes go at once).
     static let publishInterval: TimeInterval = 0.125
     /// The preview's pixel width: the whole image is shrunk to fit it.
@@ -56,10 +60,8 @@ final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
         guard frame.width == stitcher.width, frame.height == stitcher.frameHeight else { return }
         let hadGap = stitcher.hasGap, wasLimited = stitcher.reachedLimit
         let outcome = stitcher.add(frame)
-        switch outcome {
-        case .appended, .alreadyCaptured: moved = true
-        default: break
-        }
+        scheduleSettle(stitcher)
+        noteMove(outcome)
         let now = Date()
         let urgent = outcome == .started || hadGap != stitcher.hasGap || wasLimited != stitcher.reachedLimit
         guard urgent || now.timeIntervalSince(lastPublished) >= Self.publishInterval else {
@@ -68,12 +70,46 @@ final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
                 refreshScheduled = true
                 queue.asyncAfter(deadline: .now() + Self.publishInterval) { [self] in
                     refreshScheduled = false
-                    sendSnapshot(stitcher)
+                    if let stitcher = self.stitcher { sendSnapshot(stitcher) }
                 }
             }
             return
         }
         sendSnapshot(stitcher)
+    }
+
+    private func scheduleSettle(_ stitcher: Stitcher) {
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [self] in
+            guard let outcome = stitcher.settle() else { return }
+            noteMove(outcome)
+            sendSnapshot(stitcher)
+        }
+        settleWork = work
+        queue.asyncAfter(deadline: .now() + Self.settleDelay, execute: work)
+    }
+
+    private func noteMove(_ outcome: StitchOutcome) {
+        switch outcome {
+        case .appended, .alreadyCaptured: moved = true
+        default: break
+        }
+    }
+
+    /// Settles the stitcher now (Done was pressed before the idle timer fired): a frame it held
+    /// back is used or called a gap. True if the image has a gap.
+    func settleNow() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                settleWork?.cancel()
+                guard let stitcher else { return continuation.resume(returning: false) }
+                if let outcome = stitcher.settle() {
+                    noteMove(outcome)
+                    sendSnapshot(stitcher)
+                }
+                continuation.resume(returning: stitcher.hasGap)
+            }
+        }
     }
 
     private func sendSnapshot(_ stitcher: Stitcher) {
@@ -86,7 +122,11 @@ final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
     /// The stitched PNG, made on the stitching queue after the last frame.
     func finish() async -> Data? {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.stitcher?.pngData()) }
+            queue.async {
+                self.settleWork?.cancel()
+                self.stitcher?.settle()
+                continuation.resume(returning: self.stitcher?.pngData())
+            }
         }
     }
 
