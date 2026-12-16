@@ -46,6 +46,10 @@ enum DesignTokens {
     static let settingsPaneHeight: CGFloat = 340
     static let avatar: CGFloat = 44
 
+    // Scrolling capture panel
+    static let scrollPanelWidth: CGFloat = 232
+    static let scrollPreviewHeight: CGFloat = 280
+
     // Type
     static let settingsHeader = Font.system(size: 15, weight: .semibold)
     static let settingsBody = Font.system(size: 13)

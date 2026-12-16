@@ -201,6 +201,12 @@ public final class Stitcher {
         Self.makeImage(pixels, width: width, height: height, bitmapInfo: bitmapInfo)
     }
 
+    /// The whole stitched image as PNG, ready for `CaptureEngine.ingest` (which turns an
+    /// over-25 MB PNG into JPEG).
+    public func pngData(bitmapInfo: CGBitmapInfo = Stitcher.bgra) -> Data? {
+        image(bitmapInfo: bitmapInfo).flatMap { ImageNormalizer.encode($0, as: .png) }
+    }
+
     /// The bottom `rows` rows, for the live preview.
     public func tail(rows: Int, bitmapInfo: CGBitmapInfo = Stitcher.bgra) -> CGImage? {
         let n = min(rows, height)
@@ -210,7 +216,8 @@ public final class Stitcher {
         return Self.makeImage(bytes, width: width, height: n, bitmapInfo: bitmapInfo)
     }
 
-    public static let bgra = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
+    /// BGRA with the alpha byte ignored (screen frames are opaque), so the PNG has no alpha channel.
+    public static let bgra = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
 
     private static func makeImage(_ bytes: [UInt8], width: Int, height: Int, bitmapInfo: CGBitmapInfo) -> CGImage? {
         guard width > 0, height > 0, let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }

@@ -53,6 +53,7 @@ final class AppModel {
     @ObservationIgnored private var watchedFolder: URL?
     @ObservationIgnored private var hotkeys: [ShortcutAction: GlobalHotkey] = [:]
     @ObservationIgnored private let interactive: InteractiveCapture
+    @ObservationIgnored private var scrolling: ScrollingCapture!
     @ObservationIgnored private let writer: ClipboardWriter
     @ObservationIgnored private var timers: [Timer] = []
     /// The live-updates listener, while signed in.
@@ -88,6 +89,10 @@ final class AppModel {
             self?.ingest(data, source: .clipboard, filename: nil)
         }
         watcherRef = pasteboardWatcher
+        scrolling = ScrollingCapture(onFinish: { [weak self] png, source in
+            guard let engine = self?.engine else { return }
+            Task { await engine.ingest(png, source: .hotkey, frontmost: source, filename: nil, copyLink: .whenUploaded) }
+        }, onDenied: { [weak self] in self?.screenRecordingDenied() })
         hotkeys[.capture] = GlobalHotkey { [weak self] in self?.interactiveCapture() }
         hotkeys[.scrollingCapture] = GlobalHotkey { [weak self] in self?.startScrollingCapture() }
         start()
@@ -167,14 +172,16 @@ final class AppModel {
         let front = currentFrontApp()
         Task {
             guard let file = await interactive.capture() else {
-                if !CGPreflightScreenCaptureAccess() {
-                    engine.announce("Allow SampleImages in System Settings → Privacy & Security → Screen Recording")
-                    NSWorkspace.shared.open(Self.screenRecordingSettings)
-                }
+                if !CGPreflightScreenCaptureAccess() { screenRecordingDenied() }
                 return
             }
             await ingestFile(file, source: .hotkey, frontmost: front, filename: nil, deleteAfter: true)
         }
+    }
+
+    private func screenRecordingDenied() {
+        engine.announce("Allow SampleImages in System Settings → Privacy & Security → Screen Recording")
+        NSWorkspace.shared.open(Self.screenRecordingSettings)
     }
 
     /// Starts, stops or moves the folder watcher to match the settings.
@@ -402,7 +409,7 @@ final class AppModel {
     // MARK: - Scrolling capture
 
     /// From the shortcut or the menu.
-    func startScrollingCapture() {}
+    func startScrollingCapture() { scrolling.start() }
 
     func imageURL(_ r: CaptureRecord) -> URL {
         store.imageURL(for: r)

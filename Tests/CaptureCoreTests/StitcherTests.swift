@@ -137,4 +137,13 @@ struct StitcherTests {
         #expect(s.height == 12_500)
         #expect(s.reachedLimit)
     }
+
+    @Test func pngHasTheStitchedSize() throws {
+        let page = Page(width: 64, rows: 400, seed: 11)
+        let s = Stitcher(width: 64, height: 100)
+        for offset in [0, 50, 100] { s.add(page.frame(at: offset, height: 100)) }
+        let png = try #require(s.pngData())
+        let size = try #require(Fixtures.size(of: png))
+        #expect(size.width == 64 && size.height == 200)
+    }
 }
