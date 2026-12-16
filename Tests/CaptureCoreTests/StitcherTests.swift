@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+@testable import CaptureCore
+
+/// A tall "page" of rows, each a distinct seeded pattern unless marked blank. Frames are windows onto it.
+private struct Page {
+    let width: Int
+    var rows: [[UInt8]]
+
+    init(width: Int, rows count: Int, seed: UInt64 = 1, blank: [Range<Int>] = []) {
+        self.width = width
+        var state = seed &* 0x9E37_79B9_7F4A_7C15 | 1
+        rows = (0..<count).map { i in
+            if blank.contains(where: { $0.contains(i) }) { return [UInt8](repeating: 255, count: width * 4) }
+            // 64 random bytes tiled across the row: distinct per row, never one colour, cheap to make.
+            let chunk: [UInt8] = (0..<64).map { _ in
+                state ^= state << 13; state ^= state >> 7; state ^= state << 17
+                return UInt8(truncatingIfNeeded: state)
+            }
+            return (0..<(width * 4)).map { chunk[$0 % 64] }
+        }
+    }
+
+    func frame(at offset: Int, height: Int, header: [[UInt8]] = [], footer: [[UInt8]] = []) -> StitchFrame {
+        let bodyHeight = height - header.count - footer.count
+        let body = Array(rows[offset ..< offset + bodyHeight])
+        return StitchFrame(width: width, height: height, pixels: (header + body + footer).flatMap { $0 })
+    }
+
+    func pixels(_ range: Range<Int>) -> [UInt8] { rows[range].flatMap { $0 } }
+}
+
+struct StitcherTests {
+    @Test func steadyScrollIsExact() {
+        let page = Page(width: 64, rows: 1200)
+        let s = Stitcher(width: 64, height: 120)
+        #expect(s.add(page.frame(at: 0, height: 120)) == .started)
+        var offset = 37
+        while offset <= 1000 {
+            #expect(s.add(page.frame(at: offset, height: 120)) == .appended(37))
+            offset += 37
+        }
+        let last = offset - 37
+        #expect(s.height == last + 120)
+        #expect(s.pixels == page.pixels(0 ..< last + 120))
+        #expect(!s.hasGap)
+        #expect(s.tail(rows: 50)?.height == 50)
+        #expect(s.image()?.height == last + 120)
+    }
+
+    @Test func stickyHeaderAndFooterAppearOnce() {
+        let body = Page(width: 48, rows: 800, seed: 2)
+        let chrome = Page(width: 48, rows: 36, seed: 3)
+        let header = Array(chrome.rows[0 ..< 20]), footer = Array(chrome.rows[20 ..< 36])
+        let s = Stitcher(width: 48, height: 150)
+        let bodyHeight = 150 - 36
+        for offset in stride(from: 0, through: 500, by: 50) {
+            s.add(body.frame(at: offset, height: 150, header: header, footer: footer))
+        }
+        let expected = header.flatMap { $0 } + body.pixels(0 ..< 500 + bodyHeight) + footer.flatMap { $0 }
+        #expect(s.height == 20 + 500 + bodyHeight + 16)
+        #expect(s.pixels == expected)
+    }
+
+    @Test func scrollingBackAddsNothing() {
+        let page = Page(width: 40, rows: 600, seed: 4)
+        let s = Stitcher(width: 40, height: 100)
+        let outcomes = [0, 40, 80, 40, 0, 40, 80, 120].map { s.add(page.frame(at: $0, height: 100)) }
+        #expect(outcomes[3] == .scrolledBack)
+        #expect(outcomes[4] == .scrolledBack)
+        #expect(outcomes[5] == .scrolledBack)
+        #expect(outcomes[6] == .unchanged)
+        #expect(outcomes[7] == .appended(40))
+        #expect(s.pixels == page.pixels(0 ..< 220))
+    }
+
+    @Test func jumpBiggerThanAreaIsAGap() {
+        let page = Page(width: 40, rows: 600, seed: 5)
+        let s = Stitcher(width: 40, height: 100)
+        s.add(page.frame(at: 0, height: 100))
+        #expect(s.add(page.frame(at: 150, height: 100)) == .lost)
+        #expect(s.hasGap)
+        #expect(s.height == 100)
+        #expect(s.add(page.frame(at: 60, height: 100)) == .appended(60))
+        #expect(!s.hasGap)
+        s.add(page.frame(at: 100, height: 100))
+        #expect(s.pixels == page.pixels(0 ..< 200))
+    }
+
+    @Test func identicalFramesAddNothing() {
+        let page = Page(width: 32, rows: 100, seed: 6)
+        let s = Stitcher(width: 32, height: 80)
+        let frame = page.frame(at: 0, height: 80)
+        #expect(s.add(frame) == .started)
+        #expect(s.add(frame) == .unchanged)
+        #expect(s.add(frame) == .unchanged)
+        #expect(s.height == 80)
+    }
+
+    @Test func inPlaceChangeIsIgnored() {
+        let page = Page(width: 32, rows: 100, seed: 7)
+        let s = Stitcher(width: 32, height: 80)
+        let frame = page.frame(at: 0, height: 80)
+        s.add(frame)
+        var changed = frame.pixels
+        for row in [10, 11, 12] { for i in 0 ..< 32 * 4 { changed[row * 32 * 4 + i] ^= 0x5A } }
+        #expect(s.add(StitchFrame(width: 32, height: 80, pixels: changed)) == .unchanged)
+        #expect(!s.hasGap)
+        #expect(s.pixels == frame.pixels)
+    }
+
+    @Test func blankStretchesStitchExactly() {
+        let page = Page(width: 40, rows: 900, seed: 8, blank: [100 ..< 150, 300 ..< 350, 600 ..< 650])
+        let s = Stitcher(width: 40, height: 120)
+        for offset in stride(from: 0, through: 750, by: 30) { s.add(page.frame(at: offset, height: 120)) }
+        #expect(s.pixels == page.pixels(0 ..< 870))
+        #expect(!s.hasGap)
+    }
+
+    @Test func narrowAreaCapsAt20000() {
+        #expect(Stitcher.maxHeight(forWidth: 100) == 20_000)
+        let page = Page(width: 100, rows: 25_000, seed: 9)
+        let s = Stitcher(width: 100, height: 200)
+        var last = StitchOutcome.started
+        for offset in stride(from: 0, through: 24_700, by: 110) { last = s.add(page.frame(at: offset, height: 200)) }
+        #expect(s.height == 20_000)
+        #expect(s.reachedLimit)
+        #expect(last == .reachedLimit)
+        #expect(s.pixels == page.pixels(0 ..< 20_000))
+    }
+
+    @Test func wideAreaCapsAt50Megapixels() {
+        #expect(Stitcher.maxHeight(forWidth: 4000) == 12_500)
+        let page = Page(width: 4000, rows: 13_000, seed: 10)
+        let s = Stitcher(width: 4000, height: 200)
+        for offset in stride(from: 0, through: 12_700, by: 190) { s.add(page.frame(at: offset, height: 200)) }
+        #expect(s.height == 12_500)
+        #expect(s.reachedLimit)
+    }
+}

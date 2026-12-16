@@ -1,0 +1,221 @@
+import CoreGraphics
+import Foundation
+
+/// One frame of the scrolling area: 4 bytes per pixel, rows tightly packed.
+public struct StitchFrame: Sendable {
+    public let width: Int
+    public let height: Int
+    public let pixels: [UInt8]
+
+    public init(width: Int, height: Int, pixels: [UInt8]) {
+        precondition(pixels.count == width * height * 4, "a frame is width × height × 4 bytes")
+        self.width = width
+        self.height = height
+        self.pixels = pixels
+    }
+}
+
+/// What one frame did to the stitched image.
+public enum StitchOutcome: Equatable, Sendable {
+    /// The first frame.
+    case started
+    /// The content moved up by this many rows, which were added.
+    case appended(Int)
+    /// Nothing moved (or something changed in place, like a blinking caret).
+    case unchanged
+    /// The content moved down: already captured, so nothing is added.
+    case scrolledBack
+    /// The frame doesn't overlap the last one: scrolled further than the area between frames.
+    case lost
+    /// The image is as tall as an upload may be; nothing more is added.
+    case reachedLimit
+}
+
+/// Stitches frames of a scrolling area into one tall image.
+///
+/// Each frame is matched to the last accepted one by row hashes: rows that moved vote for how far
+/// they moved. Rows that didn't move at the bottom (a sticky footer or composer) are kept once,
+/// below the content, and the new rows go above them. Sticky rows at the top stay where the
+/// first frame put them, since content is only ever added at the bottom.
+///
+/// The output is `body + footer`: `body` holds the content up to the last accepted frame's row
+/// `height - footerRows`, and `footer` is that frame's bottom `footerRows` rows.
+public final class Stitcher {
+    public static let maxSide = 20_000
+    public static let maxPixels = 50_000_000
+    /// A row seen more often than this in the last frame is too common to say where content moved.
+    static let maxRepeats = 3
+    static let minVotes = 4
+    static let minAgreement = 0.5
+    /// Up to this share of rows may change without any movement before the frame counts as lost.
+    static let inPlaceShare = 0.25
+
+    /// The tallest image an upload may be at this width (20,000 px, or less to stay under 50 MP).
+    public static func maxHeight(forWidth width: Int) -> Int {
+        min(maxSide, maxPixels / max(width, 1))
+    }
+
+    public let width: Int
+    public let frameHeight: Int
+    public let maxHeight: Int
+    public private(set) var hasGap = false
+    public private(set) var reachedLimit = false
+
+    private let rowBytes: Int
+    private var body: [UInt8] = []
+    private var footer: [UInt8] = []
+    private var footerRows = 0
+    private var last: StitchFrame?
+    private var lastHashes: [UInt64] = []
+
+    public init(width: Int, height: Int, maxHeight: Int? = nil) {
+        self.width = width
+        frameHeight = height
+        rowBytes = width * 4
+        self.maxHeight = maxHeight ?? Self.maxHeight(forWidth: width)
+    }
+
+    public var height: Int { (body.count + footer.count) / max(rowBytes, 1) }
+    public var pixels: [UInt8] { body + footer }
+
+    @discardableResult
+    public func add(_ frame: StitchFrame) -> StitchOutcome {
+        precondition(frame.width == width && frame.height == frameHeight, "every frame is the area's size")
+        if reachedLimit { return .reachedLimit }
+        let hashes = rowHashes(frame)
+        guard last != nil else {
+            self.last = frame
+            lastHashes = hashes
+            body = Array(frame.pixels.prefix(min(frameHeight, maxHeight) * rowBytes))
+            if frameHeight >= maxHeight { reachedLimit = true }
+            return .started
+        }
+        let h = frameHeight
+        let isStatic = (0..<h).map { hashes[$0] == lastHashes[$0] }
+        let changed = isStatic.lazy.filter { !$0 }.count
+        if changed == 0 { return .unchanged }
+
+        guard let d = offset(hashes, isStatic: isStatic, frame: frame) else {
+            if Double(changed) <= Self.inPlaceShare * Double(h) { return .unchanged }
+            hasGap = true
+            return .lost
+        }
+        if d == 0 { return .unchanged }
+        if d < 0 {
+            hasGap = false
+            return .scrolledBack
+        }
+
+        // The trailing run of rows that didn't move: a sticky footer (or content that looks the same).
+        var f = 0
+        while f < h, isStatic[h - 1 - f] { f += 1 }
+        let edge = max(f, footerRows)
+        let start = h - edge - d
+        guard start >= 0 else {
+            hasGap = true
+            return .lost
+        }
+        hasGap = false
+
+        // Rows that turned out to be footer were counted as content: take them back off.
+        let surplus = min((edge - footerRows) * rowBytes, body.count)
+        body.removeLast(surplus)
+        let before = body.count / rowBytes
+        let newRows = h - f - start
+        let room = maxHeight - before - f
+        let take = max(0, min(newRows, room))
+        frame.pixels.withUnsafeBufferPointer { px in
+            body.append(contentsOf: px[(start * rowBytes) ..< ((start + take) * rowBytes)])
+            footer = Array(px[((h - f) * rowBytes) ..< (h * rowBytes)])
+        }
+        footerRows = f
+        self.last = frame
+        lastHashes = hashes
+        if take < newRows || height >= maxHeight {
+            reachedLimit = true
+            return .reachedLimit
+        }
+        return .appended(body.count / rowBytes - before)
+    }
+
+    /// How far the content moved up (negative: down), or nil when the frame can't be placed.
+    private func offset(_ hashes: [UInt64], isStatic: [Bool], frame: StitchFrame) -> Int? {
+        let h = frameHeight
+        var positions: [UInt64: [Int]] = [:]
+        for (j, hash) in lastHashes.enumerated() { positions[hash, default: []].append(j) }
+        var eligible: [Int] = []
+        var votes: [Int: Int] = [:]
+        for i in 0..<h where !isStatic[i] && !isUniform(frame, row: i) {
+            guard let found = positions[hashes[i]] else {
+                eligible.append(i)
+                continue
+            }
+            guard found.count <= Self.maxRepeats else { continue }
+            eligible.append(i)
+            for j in found where j != i { votes[j - i, default: 0] += 1 }
+        }
+        let ranked = votes.sorted { $0.value != $1.value ? $0.value > $1.value : abs($0.key) < abs($1.key) }
+        for (d, count) in ranked {
+            guard count >= Self.minVotes else { return nil }
+            let candidates = eligible.lazy.filter { $0 + d >= 0 && $0 + d < h }.count
+            if Double(count) >= Self.minAgreement * Double(max(candidates, 1)) { return d }
+        }
+        return nil
+    }
+
+    private func rowHashes(_ frame: StitchFrame) -> [UInt64] {
+        frame.pixels.withUnsafeBytes { raw in
+            (0..<frameHeight).map { row in
+                var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+                let base = row * rowBytes
+                var k = 0
+                while k + 8 <= rowBytes {
+                    hash = (hash ^ raw.loadUnaligned(fromByteOffset: base + k, as: UInt64.self)) &* 0x100_0000_01B3
+                    k += 8
+                }
+                while k < rowBytes {
+                    hash = (hash ^ UInt64(raw[base + k])) &* 0x100_0000_01B3
+                    k += 1
+                }
+                return hash
+            }
+        }
+    }
+
+    /// Every pixel in the row is the same colour: it matches at any offset, so it can't vote.
+    private func isUniform(_ frame: StitchFrame, row: Int) -> Bool {
+        frame.pixels.withUnsafeBytes { raw in
+            let base = row * rowBytes
+            let first = raw.loadUnaligned(fromByteOffset: base, as: UInt32.self)
+            var k = 4
+            while k < rowBytes {
+                if raw.loadUnaligned(fromByteOffset: base + k, as: UInt32.self) != first { return false }
+                k += 4
+            }
+            return true
+        }
+    }
+
+    /// The whole stitched image. Frames from ScreenCaptureKit are BGRA, the default.
+    public func image(bitmapInfo: CGBitmapInfo = Stitcher.bgra) -> CGImage? {
+        Self.makeImage(pixels, width: width, height: height, bitmapInfo: bitmapInfo)
+    }
+
+    /// The bottom `rows` rows, for the live preview.
+    public func tail(rows: Int, bitmapInfo: CGBitmapInfo = Stitcher.bgra) -> CGImage? {
+        let n = min(rows, height)
+        // Only the last rows are copied: the whole image can be 200 MB.
+        let fromBody = max(0, n * rowBytes - footer.count)
+        let bytes = Array(body.suffix(fromBody)) + footer.suffix(n * rowBytes)
+        return Self.makeImage(bytes, width: width, height: n, bitmapInfo: bitmapInfo)
+    }
+
+    public static let bgra = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
+
+    private static func makeImage(_ bytes: [UInt8], width: Int, height: Int, bitmapInfo: CGBitmapInfo) -> CGImage? {
+        guard width > 0, height > 0, let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: bitmapInfo, provider: provider,
+                       decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
