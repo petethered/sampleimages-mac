@@ -319,4 +319,51 @@ struct StitcherTests {
         #expect(s.height == 500)
         #expect(s.pixels == page.pixels(0 ..< 500))
     }
+
+    /// Adds ±2 of noise to every colour byte, different in every frame: no row matches exactly.
+    private func noisy(_ frame: StitchFrame, seed: UInt64) -> StitchFrame {
+        var state = seed &* 0x9E37_79B9_7F4A_7C15 | 1
+        let pixels = frame.pixels.enumerated().map { k, v -> UInt8 in
+            if k % 4 == 3 { return v }
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return UInt8(clamping: Int(v) + Int(state % 5) - 2)
+        }
+        return StitchFrame(width: frame.width, height: frame.height, pixels: pixels)
+    }
+
+    @Test func nearlyMatchingFramesStillStitch() {
+        let page = Page(width: 64, rows: 1200, seed: 35, blank: [300 ..< 340])
+        let s = Stitcher(width: 64, height: 150)
+        var seed: UInt64 = 1
+        for o in stride(from: 0, through: 600, by: 40) {
+            seed += 1
+            #expect(s.add(noisy(page.frame(at: o, height: 150), seed: seed)) != .lost)
+        }
+        for o in stride(from: 560, through: 200, by: -60) {
+            seed += 1
+            #expect(s.add(noisy(page.frame(at: o, height: 150), seed: seed)) != .lost)
+        }
+        #expect(!s.hasGap)
+        #expect(s.height == 750)
+        let expected = page.pixels(0 ..< 750)
+        #expect(zip(s.pixels, expected).allSatisfy { abs(Int($0) - Int($1)) <= 2 })
+    }
+
+    @Test func lightGreyComposerOnAWhitePage() {
+        // A flat #EEEEEE composer under a page with white stretches: grey isn't white plus noise.
+        let page = Page(width: 48, rows: 900, seed: 36, blank: [150 ..< 170, 420 ..< 440])
+        let grey = [UInt8](repeating: 0xEE, count: 48 * 4)
+        let footer = Array(repeating: grey, count: 70)
+        let s = Stitcher(width: 48, height: 160)
+        for o in stride(from: 0, through: 600, by: 60) { s.add(page.frame(at: o, height: 160, footer: footer)) }
+        #expect(!s.hasGap)
+        #expect(s.pixels == page.pixels(0 ..< 690) + footer.flatMap { $0 })
+    }
+
+    @Test func aFrameSavesAsPNG() throws {
+        let frame = Page(width: 30, rows: 20, seed: 37).frame(at: 0, height: 20)
+        let png = try #require(frame.pngData())
+        let size = try #require(Fixtures.size(of: png))
+        #expect(size.width == 30 && size.height == 20)
+    }
 }

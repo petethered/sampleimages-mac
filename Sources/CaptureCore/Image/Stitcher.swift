@@ -15,6 +15,18 @@ public struct StitchFrame: Sendable {
     }
 }
 
+extension StitchFrame {
+    /// The frame as PNG, for the diagnostics switch (BGRA, as ScreenCaptureKit gives it).
+    public func pngData() -> Data? {
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: Stitcher.bgra, provider: provider, decode: nil,
+                                  shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return ImageNormalizer.encode(image, as: .png)
+    }
+}
+
 /// What one frame did to the stitched image.
 public enum StitchOutcome: Equatable, Sendable {
     /// The first frame.
@@ -57,6 +69,16 @@ public final class Stitcher {
     /// Up to this share of the rows with something in them may change without any movement
     /// before the frame counts as lost.
     static let inPlaceShare = 0.25
+    /// Two rows are the same if the colour bytes that differ by more than `nearDifference` are at
+    /// most 1 in this many of their ink (bytes that stand out from the row's first pixel): rendering
+    /// noise passes, but two different sparse rows (the tips of letters) don't.
+    static let nearShare = 20
+    static let nearDifference = 32
+    /// …and if their colour bytes differ by at most this on average, so a flat colour change
+    /// (white page against a light grey bar) never passes as noise.
+    static let nearMean = 3
+    /// A row is one colour if every colour byte is within this of its first pixel's.
+    static let flatTolerance = 8
 
     /// The tallest image an upload may be at this width (20,000 px, or less to stay under 50 MP).
     static func maxHeight(forWidth width: Int) -> Int {
@@ -90,6 +112,9 @@ public final class Stitcher {
     private var last: StitchFrame?
     private var lastHashes: [UInt64] = []
     private var lastUniform: [Bool] = []
+    private var lastProfile: [Int] = []
+    private var lastInk: [Int] = []
+    private var ink: [Int] = []
     private var movedUp = false
     private var preview = PreviewStrip()
 
@@ -119,17 +144,19 @@ public final class Stitcher {
         if reachedLimit { return .reachedLimit }
         let hashes = rowHashes(frame)
         let uniform = (0..<frameHeight).map { isUniform(frame, row: $0) }
+        let profile = rowProfile(frame)
+        ink = rowInk(frame)
         guard last != nil else {
             first = frame
-            accept(frame, hashes: hashes, uniform: uniform)
+            accept(frame, hashes: hashes, uniform: uniform, profile: profile)
             if frameHeight >= maxHeight { reachedLimit = true }
             return .started
         }
         let h = frameHeight
-        let isStatic = (0..<h).map { hashes[$0] == lastHashes[$0] }
+        let isStatic = (0..<h).map { same(frame, $0, hashes, $0) }
         if !isStatic.contains(false) { return .unchanged }
 
-        guard let (d, found) = placement(hashes, uniform: uniform, isStatic: isStatic) else {
+        guard let (d, found) = placement(frame, hashes, uniform: uniform, isStatic: isStatic, profile: profile) else {
             // Count only rows with something in them (in either frame): on a mostly blank page,
             // blank rows match anywhere and would hide that the content has gone.
             var informative = 0, changed = 0
@@ -200,7 +227,7 @@ public final class Stitcher {
         lastChrome = chrome
         hasGap = false
         movedUp = d < 0
-        accept(frame, hashes: hashes, uniform: uniform)
+        accept(frame, hashes: hashes, uniform: uniform, profile: profile)
         if limited || height >= maxHeight {
             reachedLimit = true
             return .reachedLimit
@@ -219,16 +246,48 @@ public final class Stitcher {
         Array(frame.pixels[(range.lowerBound * rowBytes) ..< (range.upperBound * rowBytes)])
     }
 
-    private func accept(_ frame: StitchFrame, hashes: [UInt64], uniform: [Bool]) {
+    private func accept(_ frame: StitchFrame, hashes: [UInt64], uniform: [Bool], profile: [Int]) {
         last = frame
         lastHashes = hashes
         lastUniform = uniform
+        lastProfile = profile
+        lastInk = ink
+    }
+
+    /// Whether this frame's row i shows the same thing as the last frame's row j: identical, or
+    /// near enough (see `nearShare`).
+    private func same(_ frame: StitchFrame, _ i: Int, _ hashes: [UInt64], _ j: Int) -> Bool {
+        if hashes[i] == lastHashes[j] { return true }
+        guard let last else { return false }
+        return frame.pixels.withUnsafeBufferPointer { a in
+            last.pixels.withUnsafeBufferPointer { b in
+                let ai = i * rowBytes, bj = j * rowBytes
+                let allowed = max(ink[i], lastInk[j]) / Self.nearShare
+                let budget = Self.nearMean * rowBytes * 3 / 4
+                var far = 0, total = 0
+                var k = 0
+                while k < rowBytes {
+                    for c in 0..<3 {
+                        let diff = abs(Int(a[ai + k + c]) - Int(b[bj + k + c]))
+                        total += diff
+                        if diff > Self.nearDifference {
+                            far += 1
+                            if far > allowed { return false }
+                        }
+                    }
+                    if total > budget { return false }
+                    k += 4
+                }
+                return true
+            }
+        }
     }
 
     /// How far the content moved up (negative: down) and the chrome, or nil when the frame can't be
     /// placed. Rows that moved vote for an offset; the winner must then agree with the last frame
     /// across the whole overlap, so one repeated element can't place it.
-    private func placement(_ hashes: [UInt64], uniform: [Bool], isStatic: [Bool]) -> (Int, (header: Int, footer: Int))? {
+    private func placement(_ frame: StitchFrame, _ hashes: [UInt64], uniform: [Bool], isStatic: [Bool],
+                           profile: [Int]) -> (Int, (header: Int, footer: Int))? {
         let h = frameHeight
         var positions: [UInt64: [Int]] = [:]
         for (j, hash) in lastHashes.enumerated() { positions[hash, default: []].append(j) }
@@ -246,31 +305,94 @@ public final class Stitcher {
             eligible.append(i)
             for j in found where j != i && content.contains(j) { votes[j - i, default: 0] += 1 }
         }
-        let ranked = votes.sorted { $0.value != $1.value ? $0.value > $1.value : abs($0.key) < abs($1.key) }
-        for (d, count) in ranked {
-            guard count >= Self.minVotes else { return nil }
-            let candidates = eligible.lazy.filter { content.contains($0 + d) }.count
-            guard Double(count) >= Self.minAgreement * Double(max(candidates, 1)) else { continue }
-            let found = measureChrome(d, hashes, uniform: uniform)
-            guard found.header + found.footer + abs(d) < h else { continue }
+        func check(_ d: Int) -> (Int, (header: Int, footer: Int))? {
+            let found = measureChrome(frame, d, hashes, uniform: uniform)
+            guard found.header + found.footer + abs(d) < h else { return nil }
             // Checked over everything shown to be out of step, not the generous chrome, so a
             // repeated element can't slip through on a few rows.
-            if overlapAgrees(d, strictChrome(d, hashes), hashes, uniform: uniform, isStatic: isStatic) { return (d, found) }
+            let strict = strictChrome(frame, d, hashes)
+            return overlapAgrees(frame, d, strict, hashes, uniform: uniform, isStatic: isStatic) ? (d, found) : nil
+        }
+        let ranked = votes.sorted { $0.value != $1.value ? $0.value > $1.value : abs($0.key) < abs($1.key) }
+        for (d, count) in ranked where count >= Self.minVotes {
+            // A row that lands on one that didn't change in place (chrome, before the first move has
+            // measured it) could never match: it's no evidence against this offset.
+            let candidates = eligible.lazy.filter { content.contains($0 + d) && !isStatic[$0 + d] }.count
+            guard Double(count) >= Self.minAgreement * Double(max(candidates, 1)) else { continue }
+            if let placed = check(d) { return placed }
+        }
+        // No offset from identical rows (rendering differs slightly between frames): try the
+        // offsets where each row's brightness lines up best, under the same strict check.
+        for d in profileOffsets(profile, uniform: uniform, content: content) where votes[d] == nil {
+            if let placed = check(d) { return placed }
         }
         return nil
+    }
+
+    /// Offsets (best first, at most 3) where this frame's row brightness best matches the last
+    /// frame's over the content, counting rows that aren't one colour in either.
+    private func profileOffsets(_ profile: [Int], uniform: [Bool], content: Range<Int>) -> [Int] {
+        let minOverlap = max(Self.minVotes * 4, content.count / 8)
+        var scored: [(d: Int, error: Double)] = []
+        for d in (1 - content.count) ..< content.count where d != 0 {
+            var total = 0, n = 0
+            var i = max(content.lowerBound, content.lowerBound - d)
+            let end = min(content.upperBound, content.upperBound - d)
+            while i < end {
+                if !uniform[i] || !lastUniform[i + d] {
+                    total += abs(profile[i] - lastProfile[i + d])
+                    n += 1
+                }
+                i += 1
+            }
+            if n >= minOverlap { scored.append((d, Double(total) / Double(n))) }
+        }
+        return scored.sorted { $0.error < $1.error }.prefix(3).map(\.d)
+    }
+
+    /// Each row's ink: colour bytes that differ from its first pixel's by more than `nearDifference`.
+    private func rowInk(_ frame: StitchFrame) -> [Int] {
+        frame.pixels.withUnsafeBufferPointer { px in
+            (0..<frameHeight).map { row in
+                let base = row * rowBytes
+                var count = 0
+                var k = base + 4
+                while k < base + rowBytes {
+                    for c in 0..<3 where abs(Int(px[k + c]) - Int(px[base + c])) > Self.nearDifference { count += 1 }
+                    k += 4
+                }
+                return count
+            }
+        }
+    }
+
+    /// Each row's summed brightness (blue + green + red over every pixel), for `profileOffsets`.
+    private func rowProfile(_ frame: StitchFrame) -> [Int] {
+        frame.pixels.withUnsafeBufferPointer { px in
+            (0..<frameHeight).map { row in
+                var sum = 0
+                var k = row * rowBytes
+                let end = k + rowBytes
+                while k < end {
+                    sum += Int(px[k]) + Int(px[k + 1]) + Int(px[k + 2])
+                    k += 4
+                }
+                return sum
+            }
+        }
     }
 
     /// The rows at the top and bottom not shown to move with the content. Screen row y is content
     /// only on evidence: it has detail, it changed, and it matches the other frame at offset `d`.
     /// Solid rows and rows that didn't change are no evidence, so padding the colour of the page
     /// counts as chrome: erring tall is safe (see the type's notes), erring short is not.
-    private func measureChrome(_ d: Int, _ hashes: [UInt64], uniform: [Bool]) -> (header: Int, footer: Int) {
+    private func measureChrome(_ frame: StitchFrame, _ d: Int, _ hashes: [UInt64], uniform: [Bool]) -> (header: Int, footer: Int) {
         let h = frameHeight
         func isContent(_ y: Int) -> Bool {
-            guard hashes[y] != lastHashes[y] else { return false }
+            guard !same(frame, y, hashes, y) else { return false }
             // This frame's row y shows up at y + d in the last one, or the last one's row y at y - d here.
-            if (0..<h).contains(y + d), !uniform[y], hashes[y] == lastHashes[y + d] { return true }
-            if (0..<h).contains(y - d), !lastUniform[y], lastHashes[y] == hashes[y - d] { return true }
+            if (0..<h).contains(y + d), !uniform[y], same(frame, y, hashes, y + d) { return true }
+            if (0..<h).contains(y - d), !lastUniform[y], same(frame, y - d, hashes, y) { return true }
             return false
         }
         var header = 0
@@ -282,26 +404,29 @@ public final class Stitcher {
 
     /// Only the rows at each end shown to be out of step with the content: pairs that should match at
     /// offset `d` but don't, counted in from each end. A tight bound, for checking a placement.
-    private func strictChrome(_ d: Int, _ hashes: [UInt64]) -> (header: Int, footer: Int) {
+    private func strictChrome(_ frame: StitchFrame, _ d: Int, _ hashes: [UInt64]) -> (header: Int, footer: Int) {
         let h = frameHeight
         var header = 0
         var i = max(0, -d)
-        while i < h, i + d < h, hashes[i] != lastHashes[i + d] { header += 1; i += 1 }
+        while i < h, i + d < h, !same(frame, i, hashes, i + d) { header += 1; i += 1 }
         var footer = 0
         i = min(h, h - d) - 1
-        while i >= 0, i + d >= 0, hashes[i] != lastHashes[i + d] { footer += 1; i -= 1 }
+        while i >= 0, i + d >= 0, !same(frame, i, hashes, i + d) { footer += 1; i -= 1 }
         return (header, footer)
     }
 
     /// Whether the frame, shifted by `d`, matches the last one wherever either has something in
-    /// it, inside the content (between the chrome) and leaving out rows that didn't move.
-    private func overlapAgrees(_ d: Int, _ chrome: (header: Int, footer: Int), _ hashes: [UInt64],
+    /// it, inside the content (between the chrome) and leaving out rows that didn't change.
+    private func overlapAgrees(_ frame: StitchFrame, _ d: Int, _ chrome: (header: Int, footer: Int), _ hashes: [UInt64],
                                uniform: [Bool], isStatic: [Bool]) -> Bool {
         let h = frameHeight
         let content = chrome.header ..< (h - chrome.footer)
         var agree = 0, disagree = 0
-        for i in content where content.contains(i + d) && !isStatic[i] && (!uniform[i] || !lastUniform[i + d]) {
-            if hashes[i] == lastHashes[i + d] { agree += 1 } else { disagree += 1 }
+        // A row that didn't change in place (on either side) is chrome or still content: it can't
+        // vouch for an offset or against it. A solid composer is the usual case.
+        for i in content where content.contains(i + d) && !isStatic[i] && !isStatic[i + d]
+            && (!uniform[i] || !lastUniform[i + d]) {
+            if same(frame, i, hashes, i + d) { agree += 1 } else { disagree += 1 }
         }
         return agree >= Self.minVotes && Double(agree) >= Self.minOverlapAgreement * Double(agree + disagree)
     }
@@ -325,14 +450,13 @@ public final class Stitcher {
         }
     }
 
-    /// Every pixel in the row is the same colour: it matches at any offset, so it can't vote.
+    /// Every pixel in the row is (nearly) the same colour: it matches at any offset, so it can't vote.
     private func isUniform(_ frame: StitchFrame, row: Int) -> Bool {
-        frame.pixels.withUnsafeBytes { raw in
+        frame.pixels.withUnsafeBufferPointer { px in
             let base = row * rowBytes
-            let first = raw.loadUnaligned(fromByteOffset: base, as: UInt32.self)
-            var k = 4
-            while k < rowBytes {
-                if raw.loadUnaligned(fromByteOffset: base + k, as: UInt32.self) != first { return false }
+            var k = base + 4
+            while k < base + rowBytes {
+                for c in 0..<3 where abs(Int(px[k + c]) - Int(px[base + c])) > Self.flatTolerance { return false }
                 k += 4
             }
             return true

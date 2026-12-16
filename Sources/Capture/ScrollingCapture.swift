@@ -126,11 +126,12 @@ final class ScrollingCapture: NSObject {
             config.pixelFormat = kCVPixelFormatType_32BGRA
             config.colorSpaceName = CGColorSpace.sRGB
             config.showsCursor = false
-            config.minimumFrameInterval = CMTime(value: 1, timescale: 20)
+            // Up to 60 a second: the more frames, the less a fast scroll moves between two.
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
             config.queueDepth = 4
 
             let state = self.state
-            let sink = FrameSink { snapshot in
+            let sink = FrameSink(diagnostics: Self.diagnosticsFolder()) { snapshot in
                 // One serial hop per snapshot keeps them in order.
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -158,6 +159,23 @@ final class ScrollingCapture: NSObject {
             if let started { try? await started.stopCapture() }
             if isCurrent(session) { cancel() }
         }
+    }
+
+    /// The diagnostics switch: `defaults write com.meezer.capturesampleimages scrollingDiagnostics -bool YES`
+    /// saves every frame of each scrolling capture to a new folder under
+    /// ~/Library/Caches/com.meezer.capturesampleimages/scrolling-diagnostics/, to replay with
+    /// `STITCH_FRAMES_DIR=<folder> swift test --filter StitcherRealFrames`. Off by default.
+    static let diagnosticsKey = "scrollingDiagnostics"
+
+    private static func diagnosticsFolder() -> URL? {
+        guard UserDefaults.standard.bool(forKey: diagnosticsKey) else { return nil }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "com.meezer.capturesampleimages/scrolling-diagnostics/\(stamp)")
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+        Logger(subsystem: "com.meezer.capturesampleimages", category: "scrolling")
+            .notice("scrolling capture: saving frames for diagnostics")
+        return folder
     }
 
     private func isCurrent(_ session: Int) -> Bool { isActive && session == self.session }

@@ -32,12 +32,25 @@ final class FrameSink: NSObject, SCStreamOutput, @unchecked Sendable {
     /// The preview's pixel width: the whole image is shrunk to fit it.
     static let previewWidth = 400
 
-    init(publish: @escaping @Sendable (StitchSnapshot) -> Void) {
+    /// Diagnostics: where every frame is saved as a numbered PNG, or nil (the usual case).
+    private let diagnostics: URL?
+    private var saved = 0
+    private let saving = DispatchQueue(label: "com.meezer.capturesampleimages.stitch-diagnostics", qos: .utility)
+    /// At most this many frames are saved per capture.
+    static let maxSavedFrames = 900
+
+    init(diagnostics: URL? = nil, publish: @escaping @Sendable (StitchSnapshot) -> Void) {
+        self.diagnostics = diagnostics
         self.publish = publish
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, let frame = Self.frame(from: sampleBuffer) else { return }
+        if let diagnostics, saved < Self.maxSavedFrames {
+            let file = diagnostics.appending(path: String(format: "%04d.png", saved))
+            saved += 1
+            saving.async { try? frame.pngData()?.write(to: file) }
+        }
         let stitcher = self.stitcher ?? Stitcher(width: frame.width, height: frame.height)
         self.stitcher = stitcher
         guard frame.width == stitcher.width, frame.height == stitcher.frameHeight else { return }
