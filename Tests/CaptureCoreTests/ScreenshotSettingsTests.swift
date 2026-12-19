@@ -9,13 +9,13 @@ struct ScreenshotSettingsTests {
         ["enabled": enabled, "value": ["type": "standard", "parameters": [52, 21, 1_179_648]]]
     }
 
-    @Test func petesMac() {
-        // Real values from Pete's Mac on 2026-12-14.
+    @Test func readsARealMacsDefaults() {
+        // Real values from a development Mac on 2026-12-14.
         let s = ScreenshotSettings.read(
-            screencapture: ["location": "~/Documents/ScreenshotsMacMini2025", "target": "file", "show-thumbnail": 0],
+            screencapture: ["location": "~/Documents/Screenshots", "target": "file", "show-thumbnail": 0],
             symbolicHotkeys: ["28": hotkey(false), "29": hotkey(true), "30": hotkey(false), "31": hotkey(true)],
             home: home)
-        #expect(s.location == URL(fileURLWithPath: "/Users/tester/Documents/ScreenshotsMacMini2025"))
+        #expect(s.location == URL(fileURLWithPath: "/Users/tester/Documents/Screenshots"))
         #expect(s.target == "file")
         #expect(s.saveShortcutsEnabled)
         #expect(shouldWatch(.auto, s))

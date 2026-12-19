@@ -2,7 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 import os
 
-/// Watches the clipboard for new images (the main capture source: on Pete's Mac,
+/// Watches the clipboard for new images (the main capture source: on the developer's Mac,
 /// Cmd-Shift-4 copies instead of saving a file).
 @MainActor
 public final class PasteboardWatcher {

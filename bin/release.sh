@@ -6,7 +6,8 @@
 #
 #   bin/release.sh --notes "What changed" [--no-upload]
 #
-# NOTARY_PROFILE (default <notary-profile>) names the notarytool keychain profile.
+# The server (RELEASE_HOST, RELEASE_DEST), its ssh key (RELEASE_KEY) and the notarytool keychain
+# profile (NOTARY_PROFILE) come from ../credentials/release.env (gitignored) or the environment.
 # Releases come from a clean, pushed main only: the build number is the commit count on main,
 # and Sparkle ignores a release whose build number isn't higher than the installed one.
 set -uo pipefail
@@ -14,14 +15,14 @@ cd "$(dirname "$0")/.."
 source bin/lib.sh
 source bin/release-lib.sh
 
-NOTARY_PROFILE=${NOTARY_PROFILE:-<notary-profile>}
+load_release_settings ../credentials/release.env || { fail "release settings missing: see the comment at the top of bin/release.sh"; summary FAIL; exit 1; }
 IDENTITY="Developer ID Application: MEEZER LLC (9D9QLD669R)"
 SPARKLE_ACCOUNT=com.meezer.capturesampleimages   # the key's Keychain account; the bundle id by convention
 SITE=https://sampleimages.com
 LEGACY_SITE=https://capture.sampleimages.com   # installed 1.0.3 and older read the feed here
-KEY=<ssh-key>
-HOST=deploy@release-host
-DEST=/srv/app/capture.sampleimages.com/web/download
+KEY=$RELEASE_KEY
+HOST=$RELEASE_HOST
+DEST=$RELEASE_DEST
 SPARKLE_BIN=.build/artifacts/sparkle/Sparkle/bin
 MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)
 OUT=release
@@ -58,7 +59,7 @@ DMG_URL=$SITE/download/$DMG_NAME
 note "version: $VERSION ($BUILD)"
 
 if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then ok "notary profile $NOTARY_PROFILE works"
-else stop "notary profile $NOTARY_PROFILE doesn't work: xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <LLC Apple ID> --team-id 9D9QLD669R"; fi
+else stop "notary profile $NOTARY_PROFILE doesn't work: xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <Apple ID> --team-id <team ID>"; fi
 
 [[ -x $SPARKLE_BIN/sign_update ]] || swift package resolve >/dev/null 2>&1
 KEY_TEST_FILE=$(mktemp); echo key-test >"$KEY_TEST_FILE"
@@ -69,9 +70,13 @@ rm -f "$KEY_TEST_FILE"
 [[ -e /Volumes/SampleImages ]] && stop "a volume named SampleImages is mounted: eject it (the dmg's window is laid out by volume name)"
 # A dmg name is never reused: browsers and Cloudflare keep dmgs for a year, so new bytes under an
 # old name would fail Sparkle's signature check for everyone who got the cached copy.
-if ssh -i "$KEY" -o BatchMode=yes "$HOST" "test -e $DEST/$DMG_NAME" 2>/dev/null; then
-    stop "$DMG_NAME is already on the server: bump mac/VERSION, commit, push and release again"
-fi
+# ssh's own failures exit 255: stop now rather than after notarizing, when the upload would fail.
+ssh -i "$KEY" -o BatchMode=yes "$HOST" "test -e $DEST/$DMG_NAME" 2>/dev/null
+case $? in
+    0) stop "$DMG_NAME is already on the server: bump mac/VERSION, commit, push and release again" ;;
+    1) ok "$DMG_NAME isn't on the server yet" ;;
+    *) stop "can't reach the server over ssh (check RELEASE_HOST and RELEASE_KEY in credentials/release.env)" ;;
+esac
 LIVE=$(curl -s -m 15 -H 'Cache-Control: no-cache' -w '\n%{http_code} %{content_type}' "$SITE/download/latest.json")
 LIVE_STATUS=$(tail -1 <<<"$LIVE"); LIVE_BODY=$(sed '$d' <<<"$LIVE")
 case $(live_state "${LIVE_STATUS%% *}" "${LIVE_STATUS#* }") in

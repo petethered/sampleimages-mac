@@ -48,5 +48,28 @@ SIGNED='sparkle:edSignature="Ab+c/9==" length="1819504"'
 check "sign_update output gives the signature and length" [ "$(parse_sign_update "$SIGNED")" = "Ab+c/9== 1819504" ]
 check "unreadable sign_update output gives nothing" [ -z "$(parse_sign_update 'error: no key')" ]
 
+# Release settings: the server, key and notary profile live in credentials/release.env, never in the repo.
+SETTINGS_DIR=$(mktemp -d)
+trap 'rm -rf "$SETTINGS_DIR"' EXIT
+check "missing release settings stop the release" bash -c '
+    source bin/release-lib.sh
+    unset RELEASE_HOST RELEASE_DEST RELEASE_KEY NOTARY_PROFILE
+    ! out=$(load_release_settings "$1/absent.env" 2>&1) && [[ "$out" == *"release settings missing"* ]]' _ "$SETTINGS_DIR"
+check "a partial file names what is missing" bash -c '
+    source bin/release-lib.sh
+    unset RELEASE_HOST RELEASE_DEST RELEASE_KEY NOTARY_PROFILE
+    printf "RELEASE_HOST=deploy@host.test\n" >"$1/partial.env"
+    ! out=$(load_release_settings "$1/partial.env" 2>&1) && [[ "$out" == *RELEASE_DEST* && "$out" == *NOTARY_PROFILE* ]]' _ "$SETTINGS_DIR"
+check "a complete file loads every setting" bash -c '
+    source bin/release-lib.sh
+    unset RELEASE_HOST RELEASE_DEST RELEASE_KEY NOTARY_PROFILE
+    printf "RELEASE_HOST=deploy@host.test\nRELEASE_DEST=/srv/app/download\nRELEASE_KEY=/tmp/key\nNOTARY_PROFILE=profile\n" >"$1/full.env"
+    load_release_settings "$1/full.env" && [ "$RELEASE_HOST" = deploy@host.test ] && [ "$RELEASE_DEST" = /srv/app/download ] \
+        && [ "$RELEASE_KEY" = /tmp/key ] && [ "$NOTARY_PROFILE" = profile ]' _ "$SETTINGS_DIR"
+check "the environment wins over the file" bash -c '
+    source bin/release-lib.sh
+    export RELEASE_HOST=other@host.test RELEASE_DEST=/d RELEASE_KEY=/k NOTARY_PROFILE=p
+    load_release_settings "$1/absent.env" && [ "$RELEASE_HOST" = other@host.test ]' _ "$SETTINGS_DIR"
+
 if [[ $FAILED -eq 0 ]]; then echo "release-lib: $PASSED passed"; exit 0; fi
 echo "release-lib: $FAILED failed, $PASSED passed"; exit 1

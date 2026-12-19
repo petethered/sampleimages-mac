@@ -31,7 +31,7 @@ struct SettingsView: View {
         .tint(DesignTokens.accent)
         .navigationTitle(tab.title)
         // No animation on switching tabs: the panes differ in height, so an animated switch
-        // cross-fades two panes while the window resizes (Pete saw it draw and slide).
+        // cross-fades two panes while the window resizes (it visibly drew and slid).
         // Native settings windows switch instantly.
         .transaction { $0.animation = nil }
     }

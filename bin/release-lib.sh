@@ -63,3 +63,27 @@ parse_sign_update() {
 
 # The dmg's file name for a version: SampleImages-<version>.dmg.
 dmg_name() { echo "SampleImages-$1.dmg"; }
+
+# Loads the release settings that must not be in the repo: RELEASE_HOST (user@host for ssh),
+# RELEASE_DEST (the server's download folder), RELEASE_KEY (ssh key file) and NOTARY_PROFILE
+# (the notarytool keychain profile). Values already in the environment win over the file.
+# Usage: load_release_settings <file>   (normally ../credentials/release.env). Returns 1 if any is missing.
+load_release_settings() {
+    local file=$1 name missing=()
+    local -a names=(RELEASE_HOST RELEASE_DEST RELEASE_KEY NOTARY_PROFILE)
+    if [[ -f "$file" ]]; then
+        local line key value
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ "$line" =~ ^[[:space:]]*([A-Z_]+)=(.*)$ ]] || continue
+            key=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
+            for name in "${names[@]}"; do
+                [[ "$key" == "$name" && -z "${!name:-}" ]] && export "$name=$value"
+            done
+        done <"$file"
+    fi
+    for name in "${names[@]}"; do [[ -n "${!name:-}" ]] || missing+=("$name"); done
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        echo "release settings missing: ${missing[*]} (set them in $file or the environment)" >&2
+        return 1
+    fi
+}

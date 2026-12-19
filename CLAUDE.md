@@ -142,7 +142,7 @@ One command, from a clean, pushed `main`: bump `VERSION`, commit, push, then `bi
 
 Output lands in `mac/release/` (gitignored). Notarization takes about a minute per round.
 
-- **Notarization** uses the keychain profile `<notary-profile>` (MEEZER team; profiles aren't per app). Override with `NOTARY_PROFILE=…`. If Apple rejects a build, the script prints the issues and saves the log as `release/notary-<app|dmg>.log`; nothing is uploaded.
+- **Release settings** (the server, its ssh key, and the notarytool keychain profile) are in `credentials/release.env`, gitignored; the environment overrides them. `bin/release.sh` stops if any is missing. If Apple rejects a build, the script prints the issues and saves the log as `release/notary-<app|dmg>.log`; nothing is uploaded.
 - **The Sparkle key** is in the login Keychain under account `com.meezer.capturesampleimages`, with a backup in `credentials/sparkle-private-key.txt`. On a new Mac: `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account com.meezer.capturesampleimages -f ../credentials/sparkle-private-key.txt`. Losing it means installed copies can't be updated: they'd need a manual reinstall.
 - **In the app:** Sparkle checks daily. A scheduled check that finds an update shows a notice in the menu ("SampleImages x is available." → Install…) rather than a window; Settings → General has the toggle and "Check now…". There's no menu-footer link: a fifth link doesn't fit the menu's width. The XPC services are removed from the embedded framework (not sandboxed).
 - **The server:** `web/public/.htaccess` keeps `/download` on the web app while serving files under `/download/` directly (feed files no-cache, dmgs cached for good). `web/bin/deploy.sh` never touches `download/`.
@@ -156,4 +156,4 @@ Output lands in `mac/release/` (gitignored). Notarization takes about a minute p
 
 ## Testing against the live API
 
-Use **test@example.com** (`credentials/capture-test-account.txt`), never Pete's own accounts. Delete test captures and sign the test device out afterwards.
+Use only the test account in `credentials/capture-test-account.txt`, never a personal account. Delete test captures and sign the test device out afterwards.
