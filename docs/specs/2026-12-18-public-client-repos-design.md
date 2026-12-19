@@ -185,7 +185,7 @@ private values).
 
 ## Order of work
 
-1. Clean the current files and move the workflows; write the READMEs and LICENSEs (private repo).
+1. Clean the current files, add the public workflow copies, write the READMEs and LICENSEs (private repo).
 2. Write the export script with its scrub list and gate; run it locally into scratch folders; Pete
    reviews the output.
 3. With Pete's go: create both repos private, push, confirm CI goes green.
