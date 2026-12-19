@@ -4,8 +4,10 @@ import os
 
 /// Watches the screenshot folder for new screenshots. It only ever reads: files are never
 /// moved, renamed, modified or deleted.
+/// Safe to share because all its mutable state is touched only on its own serial `queue`.
 public final class FolderWatcher: @unchecked Sendable {
     public static let screenCaptureXattr = "com.apple.metadata:kMDItemIsScreenCapture"
+    // A constant pattern: try! can only fail if this literal is edited wrong, which the tests catch.
     static let namePattern = try! NSRegularExpression(pattern: #"^(Screenshot|Screen Shot) .+\.(png|jpe?g|heic|tiff?)$"#,
                                                       options: [.caseInsensitive])
 

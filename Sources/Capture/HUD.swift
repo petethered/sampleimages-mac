@@ -36,6 +36,7 @@ final class HUDController {
             guard !Task.isCancelled else { return }
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; panel.animator().alphaValue = 0 }) {
                 // A newer message may have arrived during the fade: leave it on screen.
+                // AppKit runs animation completion handlers on the main thread.
                 MainActor.assumeIsolated { if self.generation == shown { panel.orderOut(nil) } }
             }
         }

@@ -49,6 +49,54 @@ struct LocalStoreTests {
         #expect(FileManager.default.fileExists(atPath: store.imageURL(for: queued).path))
     }
 
+    @Test func unreadableRecordsAreSetAsideNotOverwritten() async throws {
+        let root = tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let garbage = Data("{ not json".utf8)
+        try garbage.write(to: root.appending(path: "records.json"))
+        let store = LocalStore(root: root)
+        #expect(await store.records().isEmpty)
+        #expect(try Data(contentsOf: root.appending(path: "records.json.bad")) == garbage)
+    }
+
+    @Test func failedSaveChangesNothing() async throws {
+        let root = tempDir(); defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let store = LocalStore(root: root)
+        var first: [CaptureRecord] = []
+        for i in 0..<LocalStore.keep {
+            let r = CaptureRecord.sample(createdAt: Date(timeIntervalSince1970: Double(1000 + i)), status: .uploaded)
+            first.append(r)
+            try await store.add(r, image: Data("i".utf8), thumb: Data("t".utf8))
+        }
+        // records.json can't be written any more; images/ and thumbs/ still can.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        let extra = CaptureRecord.sample(createdAt: Date(timeIntervalSince1970: 5000), status: .uploaded)
+        await #expect(throws: (any Error).self) { try await store.add(extra, image: Data("x".utf8), thumb: Data("y".utf8)) }
+
+        #expect(await store.records().count == LocalStore.keep)
+        #expect(await store.record(id: extra.id) == nil)
+        #expect(!FileManager.default.fileExists(atPath: store.imageURL(for: extra).path))
+        // The oldest would have been pruned; with the save failed its files are still there.
+        #expect(FileManager.default.fileExists(atPath: store.imageURL(for: first[0]).path))
+    }
+
+    @Test func storeIsPrivateToTheUser() async throws {
+        let root = tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalStore(root: root)
+        let record = CaptureRecord.sample()
+        try await store.add(record, image: Data("img".utf8), thumb: Data("th".utf8))
+        func mode(_ url: URL) throws -> Int {
+            (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int ?? 0) & 0o777
+        }
+        #expect(try mode(root) == 0o700)
+        #expect(try mode(root.appending(path: "records.json")) == 0o600)
+        #expect(try mode(store.imageURL(for: record)) == 0o600)
+        #expect(try mode(store.thumbURL(for: record)) == 0o600)
+    }
+
     @Test func findsByPixelHash() async throws {
         let root = tempDir(); defer { try? FileManager.default.removeItem(at: root) }
         let store = LocalStore(root: root)

@@ -134,6 +134,7 @@ final class ScrollingCapture: NSObject {
             let sink = FrameSink(diagnostics: Self.diagnosticsFolder()) { snapshot in
                 // One serial hop per snapshot keeps them in order.
                 DispatchQueue.main.async {
+                    // DispatchQueue.main runs on the main thread; a Task hop wouldn't keep the order.
                     MainActor.assumeIsolated {
                         state.height = snapshot.height
                         state.hasGap = snapshot.hasGap
@@ -149,14 +150,14 @@ final class ScrollingCapture: NSObject {
             started = stream
             try await stream.startCapture()
             guard isCurrent(session) else {
-                try? await stream.stopCapture()
+                await Self.stop(stream, log: log)
                 return
             }
             self.sink = sink
             self.stream = stream
         } catch {
             log.error("scrolling capture: couldn't start: \(LogText.describe(error), privacy: .public)")
-            if let started { try? await started.stopCapture() }
+            if let started { await Self.stop(started, log: log) }
             if isCurrent(session) { cancel() }
         }
     }
@@ -256,7 +257,7 @@ final class ScrollingCapture: NSObject {
             }
             // Anything copied from here on wins over the link.
             let clipboard = NSPasteboard.general.changeCount
-            try? await self.stream?.stopCapture()
+            if let stream = self.stream { await Self.stop(stream, log: log) }
             let png = await sink.finish()
             // Cancelled while the image was being made: drop it.
             guard isCurrent(session) else { return }
@@ -282,11 +283,18 @@ final class ScrollingCapture: NSObject {
         return keep
     }
 
+    /// Stops the stream; a failure is logged, since a stream left running keeps the recording indicator on.
+    private static func stop(_ stream: SCStream, log: Logger) async {
+        do { try await stream.stopCapture() } catch {
+            log.error("scrolling capture: couldn't stop the stream: \(LogText.describe(error), privacy: .public)")
+        }
+    }
+
     func cancel() {
         guard isActive else { return }
         log.notice("scrolling capture: cancelled")
-        let stream = self.stream
-        Task { try? await stream?.stopCapture() }
+        let stream = self.stream, log = self.log
+        Task { if let stream { await Self.stop(stream, log: log) } }
         teardown()
     }
 
@@ -313,12 +321,14 @@ final class ScrollingCapture: NSObject {
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
             observers.append((workspace, workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                // queue: .main delivers on the main thread.
                 MainActor.assumeIsolated { self?.cancel() }
             }))
         }
         let center = NotificationCenter.default
         observers.append((center, center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                       object: nil, queue: .main) { [weak self] _ in
+            // queue: .main delivers on the main thread.
             MainActor.assumeIsolated {
                 guard let self, !NSScreen.screens.contains(where: { $0.displayID == self.displayID }) else { return }
                 self.cancel()

@@ -34,6 +34,7 @@ public final class PasteboardWatcher {
     public func start() {
         guard timer == nil else { return }
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
+            // Added to RunLoop.main below, so it fires on the main thread.
             MainActor.assumeIsolated { self?.poll() }
         }
         timer.tolerance = 0.1

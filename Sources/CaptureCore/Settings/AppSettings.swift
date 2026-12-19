@@ -62,9 +62,19 @@ public final class AppSettings {
         didSet { store(scrollingHotkey, forKey: Key.scrollingHotkey) }
     }
 
+    /// A development override carries the password and device token, so it must be https, or
+    /// plain http only to this Mac itself.
+    static func acceptedAPIBase(_ url: URL) -> URL? {
+        switch url.scheme?.lowercased() {
+        case "https": return url.host() == nil ? nil : url
+        case "http": return ["localhost", "127.0.0.1", "::1"].contains(url.host() ?? "") ? url : nil
+        default: return nil
+        }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        apiBase = defaults.string(forKey: Key.apiBase).flatMap(URL.init(string:)) ?? Self.defaultAPIBase
+        apiBase = defaults.string(forKey: Key.apiBase).flatMap(URL.init(string:)).flatMap(Self.acceptedAPIBase) ?? Self.defaultAPIBase
         paused = defaults.bool(forKey: Key.paused)
         controlShift4Copies = defaults.string(forKey: Key.controlShift4Copies).flatMap(CopyKind.init(rawValue:)) ?? .defaultLink
         folderWatch = defaults.string(forKey: Key.folderWatch).flatMap(FolderWatchMode.init(rawValue:)) ?? .auto

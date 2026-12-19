@@ -3,6 +3,10 @@ import Carbon.HIToolbox
 
 /// A system-wide shortcut through Carbon's `RegisterEventHotKey`. Unlike a global event
 /// monitor, it needs no Accessibility permission.
+///
+/// Instances live as long as the app: the Carbon handler holds an unretained pointer to the
+/// instance and is never removed, so create each one once and keep it (register and unregister
+/// as often as needed).
 @MainActor
 public final class GlobalHotkey {
     private let onPress: () -> Void
@@ -43,7 +47,7 @@ public final class GlobalHotkey {
         guard handler == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let me = Unmanaged.passUnretained(self).toOpaque()
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
             guard let event, let userData else { return OSStatus(eventNotHandledErr) }
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
@@ -54,5 +58,6 @@ public final class GlobalHotkey {
             MainActor.assumeIsolated { hotkey.onPress() }
             return noErr
         }, 1, &spec, me, &handler)
+        if status != noErr { handler = nil }
     }
 }

@@ -56,7 +56,6 @@ final class AppModel {
     @ObservationIgnored private var scrolling: ScrollingCapture!
     @ObservationIgnored private let writer: ClipboardWriter
     @ObservationIgnored private var timers: [Timer] = []
-    /// The live-updates listener, while signed in.
     /// Whether the live-updates listener is running (shown in Settings).
     private(set) var liveUpdatesOn = false
     @ObservationIgnored private var realtime: Task<Void, Never>?
@@ -128,9 +127,11 @@ final class AppModel {
             startRealtime()
         }
         timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            // Scheduled from the main actor, so it fires on the main run loop.
             MainActor.assumeIsolated { self?.refreshFolderWatcher() }
         })
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            // queue: .main delivers on the main thread.
             MainActor.assumeIsolated {
                 self?.refreshFolderWatcher()
                 Task {
@@ -240,7 +241,8 @@ final class AppModel {
         } catch let error as APIError {
             signInError = Self.signInMessage(error)
         } catch {
-            signInError = "Couldn't save the sign-in to the Keychain."
+            // The server already made a device for this sign-in; it shows under Devices on the web.
+            signInError = "Couldn't save the sign-in to the Keychain. Try again; you can remove the extra device under Devices on sampleimages.com."
         }
     }
 

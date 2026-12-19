@@ -44,4 +44,15 @@ struct AppSettingsTests {
         defaults.set("http://localhost:8011", forKey: "apiBase")
         #expect(AppSettings(defaults: defaults).apiBase == URL(string: "http://localhost:8011")!)
     }
+
+    @Test func apiBaseOverrideMustBeHTTPSOrThisMac() {
+        for (value, accepted) in [("https://api.dev.example", true), ("http://localhost:8011", true),
+                                  ("http://127.0.0.1:8011", true), ("http://api.example.com", false),
+                                  ("ftp://api.example.com", false), ("not a url", false)] {
+                let defaults = freshDefaults()
+            defaults.set(value, forKey: "apiBase")
+            let base = AppSettings(defaults: defaults).apiBase
+            #expect(accepted ? base == URL(string: value)! : base == URL(string: "https://api.sampleimages.com")!, "\(value)")
+        }
+    }
 }

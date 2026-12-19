@@ -160,6 +160,36 @@ struct APIClientTests {
         #expect(t.filename?.count == 500)
         #expect(withLongTag.truncated().tags == [String(repeating: "t", count: 100)])
     }
+
+
+    // MARK: download (signed image links from the API's answers)
+
+    @Test func downloadFetchesAnImageLinkOnTheAPIsDomain() async throws {
+        let (session, stub) = StubURLProtocol.session(.http(status: 200, body: "png"))
+        let url = URL(string: "https://example.test/i/abc123.png?t=x")!
+        #expect(try await client(session).download(url) == Data("png".utf8))
+        #expect(stub.last?.header("Authorization") == nil)
+    }
+
+    @Test func downloadRefusesPlainHTTP() async {
+        let (session, stub) = StubURLProtocol.session(.http(status: 200, body: "png"))
+        await #expect(throws: APIError.self) { _ = try await client(session).download(URL(string: "http://example.test/i/abc.png")!) }
+        #expect(stub.last == nil)
+    }
+
+    @Test func downloadRefusesOtherHosts() async {
+        let (session, stub) = StubURLProtocol.session(.http(status: 200, body: "png"))
+        for address in ["https://elsewhere.test/i/abc.png", "https://example.test.evil.test/i/abc.png", "https://notexample.test/i/a.png"] {
+            await #expect(throws: APIError.self, "\(address)") { _ = try await client(session).download(URL(string: address)!) }
+        }
+        #expect(stub.last == nil)
+    }
+
+    @Test func downloadStopsOverTheSizeCap() async {
+        let (session, _) = StubURLProtocol.session(.http(status: 200, body: String(repeating: "x", count: 2_000)))
+        let small = APIClient(base: base, session: session, token: { "t" }, maxDownloadBytes: 1_000)
+        await #expect(throws: APIError.self) { _ = try await small.download(URL(string: "https://example.test/i/big.png")!) }
+    }
 }
 
 struct APIClientReviewTests {

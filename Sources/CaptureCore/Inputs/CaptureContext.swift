@@ -75,6 +75,7 @@ public struct OsascriptRunner: ScriptRunning {
 }
 
 /// True the first time `fire()` is called, false after: makes sure a continuation resumes once.
+/// Safe to share because `fired` is only read and written under `lock`.
 final class OneShot: @unchecked Sendable {
     private var fired = false
     private let lock = NSLock()

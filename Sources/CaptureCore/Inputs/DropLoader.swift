@@ -8,10 +8,13 @@ public protocol PromiseReceiving: Sendable {
     func startReceiving(into directory: URL, done: @escaping @Sendable ([URL]) -> Void)
 }
 
+// Safe because a receiver is only handed from the drop (main actor) to DropLoader, which calls
+// `startReceiving` once and touches nothing else on it; AppKit drives the transfer on its own queue.
 extension NSFilePromiseReceiver: @retroactive @unchecked Sendable {}
 extension NSFilePromiseReceiver: PromiseReceiving {
     public func startReceiving(into directory: URL, done: @escaping @Sendable ([URL]) -> Void) {
         let expected = max(fileNames.count, 1)
+        // Safe because both are only touched inside `lock`, from AppKit's callbacks.
         let lock = NSLock()
         nonisolated(unsafe) var urls: [URL] = []
         nonisolated(unsafe) var calls = 0
@@ -29,6 +32,7 @@ extension NSFilePromiseReceiver: PromiseReceiving {
 /// A file promise whose files started arriving when the drop happened. AppKit expects the
 /// promise to be taken up during the drop itself, so AppModel creates these right away and
 /// DropLoader waits for them later, in drop order.
+// Safe because its mutable state is guarded by `lock`.
 public final class PendingPromise: @unchecked Sendable {
     let folder: URL
     private let lock = NSLock()

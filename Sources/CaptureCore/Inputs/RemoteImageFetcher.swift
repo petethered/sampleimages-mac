@@ -163,6 +163,7 @@ public struct RemoteImageFetcher: RemoteImageFetching {
 }
 
 /// Checks every redirect with the fetcher's rules and stops after three.
+/// Safe to share because its mutable state is guarded by `lock`.
 private final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let fetcher: RemoteImageFetcher
     private let lock = NSLock()

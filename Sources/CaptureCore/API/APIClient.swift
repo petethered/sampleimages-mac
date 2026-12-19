@@ -32,10 +32,16 @@ public final class APIClient: CaptureAPI {
     static let uploadTimeout: TimeInterval = 60
     static let requestTimeout: TimeInterval = 15
 
-    public init(base: URL, session: URLSession = .shared, token: @escaping @Sendable () -> String?) {
+    /// The API stores at most 25 MB a capture; a little room for re-encoding.
+    public static let defaultMaxDownloadBytes = 30_000_000
+    private let maxDownloadBytes: Int
+
+    public init(base: URL, session: URLSession = .shared, token: @escaping @Sendable () -> String?,
+                maxDownloadBytes: Int = defaultMaxDownloadBytes) {
         self.base = base
         self.session = session
         self.token = token
+        self.maxDownloadBytes = maxDownloadBytes
     }
 
     public func signIn(email: String, password: String, deviceName: String) async throws -> (token: String, emailVerified: Bool) {
@@ -100,11 +106,43 @@ public final class APIClient: CaptureAPI {
         return try await send(r)
     }
 
+    /// Image links come from the API's own answers, but they are still checked: https only, on the
+    /// API's domain (api.example.com → example.com and its subdomains), and no bigger than the cap.
     public func download(_ url: URL) async throws -> Data {
+        guard Self.isOwnImageLink(url, base: base) else {
+            throw APIError.rejected(status: 0, message: "That image link isn't on SampleImages.")
+        }
         var r = URLRequest(url: url, timeoutInterval: Self.uploadTimeout)
         r.httpMethod = "GET"
-        let (data, _) = try await perform(r)
+        let bytes: URLSession.AsyncBytes, response: URLResponse
+        do {
+            (bytes, response) = try await session.bytes(for: r)
+        } catch let error as URLError {
+            throw APIError.network(Self.describe(error.code))
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.network("no HTTP response") }
+        let tooBig = APIError.rejected(status: http.statusCode, message: "The image is bigger than SampleImages allows.")
+        if http.expectedContentLength > maxDownloadBytes { throw tooBig }
+        var data = Data()
+        if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > maxDownloadBytes { throw tooBig }
+            }
+        } catch let error as URLError {
+            throw APIError.network(Self.describe(error.code))
+        }
+        guard (200..<300).contains(http.statusCode) else { throw Self.error(status: http.statusCode, data: data, response: http) }
         return data
+    }
+
+    static func isOwnImageLink(_ url: URL, base: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(),
+              let apiHost = base.host()?.lowercased() else { return false }
+        let labels = apiHost.split(separator: ".")
+        let domain = labels.count > 2 ? labels.dropFirst().joined(separator: ".") : apiHost
+        return host == apiHost || host == domain || host.hasSuffix("." + domain)
     }
 
     // MARK: - Plumbing

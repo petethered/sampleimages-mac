@@ -116,6 +116,7 @@ public final class CaptureEngine {
         let now = clock()
         let normalized: NormalizedImage
         do {
+            // The engine is main-actor; decoding and re-encoding are CPU work, so they run detached.
             normalized = try await Task.detached(priority: .userInitiated) { try ImageNormalizer.normalize(data) }.value
         } catch {
             log.info("ignored a capture that isn't a usable image")

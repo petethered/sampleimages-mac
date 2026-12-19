@@ -10,13 +10,23 @@ public struct URLSessionSSETransport: SSETransport {
     /// Ably sends keepalives well inside this, so a silent minute and a half means the line is dead.
     static let idleTimeout: TimeInterval = 90
 
+    /// Real lines are a few hundred bytes; one that never ends is a broken or hostile stream.
+    static let defaultMaxLineBytes = 1_000_000
+
     private let session: URLSession
+    private let maxLineBytes: Int
 
     public init() {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = Self.idleTimeout
         config.timeoutIntervalForResource = 7 * 24 * 3600
         session = URLSession(configuration: config)
+        maxLineBytes = Self.defaultMaxLineBytes
+    }
+
+    init(session: URLSession, maxLineBytes: Int = defaultMaxLineBytes) {
+        self.session = session
+        self.maxLineBytes = maxLineBytes
     }
 
     public func lines(_ url: URL) async throws -> AsyncThrowingStream<String, Error> {
@@ -38,6 +48,7 @@ public struct URLSessionSSETransport: SSETransport {
                             line.removeAll(keepingCapacity: true)
                         } else {
                             line.append(byte)
+                            if line.count > maxLineBytes { throw URLError(.dataLengthExceedsMaximum) }
                         }
                     }
                     continuation.finish()
@@ -96,6 +107,11 @@ public actor RealtimeClient {
                 if await wait(&attempt) { continue } else { return }
             }
 
+            // The host comes from the API's answer; the subscribe token only ever goes to Ably.
+            guard Self.isAblyHost(token.host) else {
+                log.error("realtime: the token named a host that isn't Ably; not connecting")
+                if await wait(&attempt) { continue } else { return }
+            }
             var url = "https://\(token.host)/sse?v=1.2&channels=\(Self.escape(token.channel))&accessToken=\(Self.escape(token.token))&enveloped=false"
             if let last = lastEvent, now().timeIntervalSince(last.at) < Self.resumeWithin {
                 url += "&lastEvent=\(Self.escape(last.id))"
@@ -108,7 +124,8 @@ public actor RealtimeClient {
             let opened = now()
             var ending = Ending.failed
             do {
-                let lines = try await transport.lines(URL(string: url)!)
+                guard let address = URL(string: url) else { throw URLError(.badURL) }
+                let lines = try await transport.lines(address)
                 await onConnect(connections > 0)
                 connections += 1
                 var parser = SSEParser()
@@ -153,6 +170,12 @@ public actor RealtimeClient {
         struct Body: Decodable { let code: Int? }
         guard let code = (try? JSONDecoder().decode(Body.self, from: Data(data.utf8)))?.code else { return false }
         return (40140..<40150).contains(code)
+    }
+
+    static func isAblyHost(_ host: String) -> Bool {
+        let host = host.lowercased()
+        guard !host.isEmpty, host.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }) else { return false }
+        return host.hasSuffix(".ably.net") || host.hasSuffix(".ably.io") || host.hasSuffix(".ably-realtime.com")
     }
 
     private static func escape(_ s: String) -> String {

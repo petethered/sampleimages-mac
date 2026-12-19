@@ -28,6 +28,7 @@ public struct VisionAnalyzer: ImageAnalyzing {
     public init() {}
 
     public func analyze(_ image: CGImage) async -> ImageAnalysis {
+        // Detached so Vision's CPU work never runs on the caller's actor (often the main one).
         await Task.detached(priority: .utility) { Self.run(image) }.value
     }
 
