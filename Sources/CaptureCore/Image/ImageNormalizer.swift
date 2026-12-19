@@ -23,19 +23,30 @@ public enum ImageNormalizer {
     public enum Failure: Error, Equatable {
         case notAnImage
         case cannotFit
+        /// More pixels than `maxPixels`: refused from the header, before decoding.
+        case tooLarge
     }
 
     public static let maxUploadBytes = 26_214_400
+    /// Decoding needs 4 bytes a pixel, so a small file declaring a huge canvas could exhaust memory.
+    /// 100 MP leaves room for the stitcher's 50 MP scrolling captures.
+    public static let maxPixels = 100_000_000
 
     /// PNG and JPEG under the cap pass through unchanged. Other formats become PNG.
     /// Anything over the cap becomes JPEG at 0.9, then shrinks by 0.75 steps until it fits.
-    public static func normalize(_ data: Data, maxBytes: Int = maxUploadBytes) throws -> NormalizedImage {
+    public static func normalize(_ data: Data, maxBytes: Int = maxUploadBytes, maxPixels: Int = maxPixels) throws -> NormalizedImage {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0,
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+              CGImageSourceGetCount(source) > 0
         else { throw Failure.notAnImage }
-        let hash = pixelHash(image)
-        let exif = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let header = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        if let w = header?[kCGImagePropertyPixelWidth] as? Int, let h = header?[kCGImagePropertyPixelHeight] as? Int,
+           w.multipliedReportingOverflow(by: h).overflow || w * h > maxPixels {
+            throw Failure.tooLarge
+        }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure.notAnImage }
+        guard image.width * image.height <= maxPixels else { throw Failure.tooLarge }
+        guard let hash = pixelHash(image) else { throw Failure.notAnImage }
+        let exif = header?[kCGImagePropertyExifDictionary] as? [CFString: Any]
         let isScreenshot = (exif?[kCGImagePropertyExifUserComment] as? String) == "Screenshot"
         let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
 
@@ -68,16 +79,20 @@ public enum ImageNormalizer {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    /// SHA-256 hex of the width, height and RGBA8 sRGB pixels.
-    public static func pixelHash(_ image: CGImage) -> String {
+    /// SHA-256 hex of the width, height and RGBA8 sRGB pixels. Nil if the pixels can't be drawn:
+    /// hashing an undrawn (all-zero) buffer would make every image of that size "the same".
+    public static func pixelHash(_ image: CGImage) -> String? {
         let width = image.width, height = image.height, rowBytes = width * 4
         var pixels = [UInt8](repeating: 0, count: rowBytes * height)
-        pixels.withUnsafeMutableBytes { buffer in
-            guard let ctx = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: rowBytes, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let ctx = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: rowBytes, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
         }
+        guard drawn else { return nil }
         var hasher = SHA256()
         hasher.update(data: Data("\(width)x\(height):".utf8))
         hasher.update(data: pixels)

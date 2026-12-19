@@ -133,7 +133,7 @@ public actor UploadQueue {
                     attempt += 1
                     var retryAfter: Int?
                     if case .rateLimited(let after) = error { retryAfter = after }
-                    log.info("upload retry \(attempt, privacy: .public): \(String(describing: error), privacy: .public)")
+                    log.info("upload retry \(attempt, privacy: .public): \(LogText.describe(error), privacy: .public)")
                     switch await wait(Self.backoff(attempt: attempt, retryAfter: retryAfter)) {
                     case .elapsed: break
                     case .interrupted: attempt = 0

@@ -156,7 +156,7 @@ public final class CaptureEngine {
         do {
             try await store.add(record, image: normalized.data, thumb: thumb)
         } catch {
-            log.error("couldn't save a capture: \(error.localizedDescription, privacy: .public)")
+            log.error("couldn't save a capture: \(LogText.describe(error), privacy: .public)")
             return nil
         }
         await reload()
@@ -547,7 +547,7 @@ public final class CaptureEngine {
         do {
             try await store.add(record, image: image.data, thumb: thumb)
         } catch {
-            log.error("couldn't save a capture from elsewhere: \(error.localizedDescription, privacy: .public)")
+            log.error("couldn't save a capture from elsewhere: \(LogText.describe(error), privacy: .public)")
             return
         }
         await reload()
@@ -590,7 +590,7 @@ public final class CaptureEngine {
             } catch APIError.rejected(status: 404, _) {
                 // Already deleted elsewhere.
             } catch {
-                log.error("couldn't delete a capture: \(String(describing: error), privacy: .public)")
+                log.error("couldn't delete a capture: \(LogText.describe(error), privacy: .public)")
                 return false
             }
             deletedRemote.append(publicId)

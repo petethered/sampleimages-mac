@@ -60,20 +60,23 @@ struct CaptureContextTests {
         #expect(info.url == "https://example.com/page")
     }
 
+    // The timing tests prove the timeout ends the wait long before the runner would answer. The
+    // margins are wide because other suites (the stitcher's parallel fuzz test) can stall the whole
+    // test process for several seconds on a busy machine.
     @Test func runnerTimeoutGivesNil() async {
-        let scripts = FakeScripts(reply: "https://example.com", delay: .seconds(5))
+        let scripts = FakeScripts(reply: "https://example.com", delay: .seconds(60))
         let start = ContinuousClock.now
         let info = await provider(scripts, timeout: .milliseconds(100)).context(for: FrontApp(name: "Safari", bundleID: "com.apple.Safari", pid: 7))
         #expect(info.url == nil)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(20))
     }
 
     @Test func stuckRunnerStillTimesOut() async {
-        let scripts = FakeScripts(reply: "https://example.com", delay: .seconds(5), ignoresCancellation: true)
+        let scripts = FakeScripts(reply: "https://example.com", delay: .seconds(60), ignoresCancellation: true)
         let start = ContinuousClock.now
         let info = await provider(scripts, timeout: .milliseconds(100)).context(for: FrontApp(name: "Safari", bundleID: "com.apple.Safari", pid: 7))
         #expect(info.url == nil)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(20))
     }
 
     @Test func nonURLOutputDropped() async {
@@ -93,8 +96,8 @@ struct CaptureContextTests {
 
     @Test func osascriptRunnerKillsAtTimeout() async {
         let start = ContinuousClock.now
-        #expect(await OsascriptRunner().run("delay 10", timeout: .milliseconds(300)) == nil)
-        #expect(ContinuousClock.now - start < .seconds(3))
+        #expect(await OsascriptRunner().run("delay 60", timeout: .milliseconds(300)) == nil)
+        #expect(ContinuousClock.now - start < .seconds(20))
     }
 
     @Test func explicitWindowTitleWins() async {

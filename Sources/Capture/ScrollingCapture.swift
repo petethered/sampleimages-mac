@@ -155,7 +155,7 @@ final class ScrollingCapture: NSObject {
             self.sink = sink
             self.stream = stream
         } catch {
-            log.error("scrolling capture: couldn't start: \(error.localizedDescription, privacy: .public)")
+            log.error("scrolling capture: couldn't start: \(LogText.describe(error), privacy: .public)")
             if let started { try? await started.stopCapture() }
             if isCurrent(session) { cancel() }
         }

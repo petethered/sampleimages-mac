@@ -441,7 +441,7 @@ final class AppModel {
             do {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
-                log.error("launch at login: \(error.localizedDescription, privacy: .public)")
+                log.error("launch at login: \(LogText.describe(error), privacy: .public)")
             }
         }
     }

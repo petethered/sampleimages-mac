@@ -19,6 +19,17 @@ else
     fail "build failed, see $LOG_DIR/build.log"; summary FAIL; exit 1
 fi
 
+step "privacy check: log calls must not make user-derived text public"
+# Error descriptions carry paths, file names and URLs; window titles, OCR text, URLs and tokens are user data.
+# Log an error with LogText.describe(error). Mark a reviewed false positive with  // privacy-check: allow
+PRIVACY=$(grep -rniE '(localizedDescription|describing: error|title|ocr|url|token|path)[^,]*, privacy: \.public' Sources \
+    | grep -v 'privacy-check: allow' || true)
+if [[ -n "$PRIVACY" ]]; then
+    echo "$PRIVACY"
+    fail "$(echo "$PRIVACY" | wc -l | tr -d ' ') log call(s) make user-derived text public"; summary FAIL; exit 1
+fi
+ok "no log call makes user data public"; note "privacy check: ok"
+
 step "release helpers (bin/test-release.sh)"
 if RELEASE_LINE=$(bin/test-release.sh 2>&1); then
     ok "$RELEASE_LINE"; note "$RELEASE_LINE"

@@ -84,7 +84,7 @@ public actor LocalStore {
             let data = try JSONEncoder().encode(all)
             try data.write(to: root.appending(path: "records.json"), options: .atomic)
         } catch {
-            log.error("saving records failed: \(error.localizedDescription, privacy: .public)")
+            log.error("saving records failed: \(LogText.describe(error), privacy: .public)")
             throw error
         }
     }

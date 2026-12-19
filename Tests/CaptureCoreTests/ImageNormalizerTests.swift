@@ -52,6 +52,17 @@ struct ImageNormalizerTests {
         #expect(size.width == n.width && size.height == n.height)
     }
 
+    @Test func tooManyPixelsRefusedBeforeDecoding() {
+        // 320×200 = 64,000 pixels, over a 10,000-pixel budget: refused from the header alone.
+        let png = Fixtures.encode(Fixtures.blocks(), as: .png)
+        #expect(throws: ImageNormalizer.Failure.tooLarge) { try ImageNormalizer.normalize(png, maxPixels: 10_000) }
+    }
+
+    @Test func pixelBudgetCoversAScrollingCapture() throws {
+        // The stitcher's own cap is 50 MP; anything it makes must still upload.
+        #expect(ImageNormalizer.maxPixels >= 50_000_000)
+    }
+
     @Test func garbageThrows() {
         #expect(throws: ImageNormalizer.Failure.notAnImage) { try ImageNormalizer.normalize(Data("hello".utf8)) }
     }
