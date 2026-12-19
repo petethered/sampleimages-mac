@@ -183,14 +183,44 @@ then gives Pete a short prompt for the Windows agent: pull, and take in what cha
 LICENSE, PUBLIC-DOCS.txt, public CI copy, cleaned files, and the rule that new commits must not add
 private values).
 
+## Review before publishing (Pete's request)
+
+The clients get dedicated review agents, like the API's `php-code-reviewer` and
+`php-static-analysis`, in `.claude/agents/`. All are REPORT ONLY, model sonnet, and use the same
+output format (Critical / Important / Suggestions, file:line, how each was confirmed):
+
+- **swift-code-reviewer**: Swift in `mac/` against mac/CLAUDE.md's rules: Swift 6 concurrency
+  (actors, `@MainActor`, `Sendable`, no unchecked escapes without a reason), never logging secrets,
+  tokens, OCR text, window titles or URLs; Keychain and permissions handling; the never-rename list;
+  verbose script output; plus general quality (error paths, force unwraps, dead code, duplication,
+  naming consistency across files).
+- **swift-static-analysis**: runs `mac/bin/check.sh`, a strict-concurrency build, and
+  `swift-format lint` (ships with Xcode), and triages every warning as real, false positive, or style.
+- **csharp-code-reviewer**: C# and XAML in `windows/` against windows/CLAUDE.md's rules (async and
+  threading on WPF's dispatcher, disposal, the same logging rule, the API contract in docs/API.md,
+  the never-rename list), plus the same general quality.
+- **csharp-static-analysis**: the Windows build can't run on this Mac (no .NET; WPF), so it reads
+  the latest GitHub Actions run of the private Windows CI (build with warnings as errors, tests) with
+  `gh`, triages any failure, and checks the analyzer settings in Directory.Build.props.
+  The latest run failed; this agent finds out why. [Claude's call]
+
+Unlike the usual end-of-plan pass over a diff, this first run covers **all** of `mac/` and
+`windows/` (about 15,900 lines of Swift, C# and XAML), so each reviewer is split by area to stay
+thorough. With the three general reviews (architecture, design consistency, code organization and naming,
+run as general-purpose agents briefed with those roles) it stays under 10 agents, all in parallel.
+The session verifies each finding against the code, then makes one fix pass, test-first where behaviour changes; the private repo's checks
+must stay green. From then on the four agents join the final review pass of any plan that touches
+`mac/` or `windows/` (root CLAUDE.md's Review section says so).
+
 ## Order of work
 
-1. Clean the current files, add the public workflow copies, write the READMEs and LICENSEs (private repo).
-2. Write the export script with its scrub list and gate; run it locally into scratch folders; Pete
+1. Add the four review agents; run the full review of `mac/` and `windows/`; verify; one fix pass.
+2. Clean the current files, add the public workflow copies, write the READMEs and LICENSEs (private repo).
+3. Write the export script with its scrub list and gate; run it locally into scratch folders; Pete
    reviews the output.
-3. With Pete's go: create both repos private, push, confirm CI goes green.
-4. With Pete's go: make them public.
-5. Hook the script into both release flows.
+4. With Pete's go: create both repos private, push, confirm CI goes green.
+5. With Pete's go: make them public.
+6. Hook the script into both release flows.
 
 ## Left to the builder
 
