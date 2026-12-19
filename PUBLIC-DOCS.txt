@@ -1,0 +1,15 @@
+# What bin/publish-public-repos.sh adds to the public sampleimages-mac repo besides mac/ itself.
+# Paths in the private repo, one per line. docs/specs/ → docs/specs/, plans/ → docs/plans/.
+# A new doc is one more line; listing an old doc rewrites published history (needs Pete's go).
+docs/specs/2026-12-14-capture-design.md
+docs/specs/2026-12-15-scrolling-capture-design.md
+docs/specs/2026-12-15-rebrand-sampleimages-design.md
+docs/specs/2026-12-18-public-client-repos-design.md
+docs/plans/2026-12-14-capture-mac.md
+docs/plans/2026-12-14-capture-release.md
+docs/plans/2026-12-14-capture-realtime.md
+docs/plans/2026-12-15-scrolling-capture.md
+docs/plans/2026-12-15-rebrand-sampleimages.md
+docs/plans/2026-12-18-public-client-repos.md
+.claude/agents/swift-code-reviewer.md
+.claude/agents/swift-static-analysis.md

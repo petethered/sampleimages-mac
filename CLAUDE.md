@@ -42,7 +42,7 @@ bin/release.sh --notes "…" [--no-upload]   # notarize, dmg, feed, upload, tag 
 - **Always build signed** with `Developer ID Application: MEEZER LLC (9D9QLD669R)`, including dev builds. macOS ties the Keychain token and the Screen Recording / Automation permissions to the code signature. An ad-hoc build would re-prompt and lose the token on every rebuild.
 - No third-party dependencies, except Sparkle (SwiftPM resource bundles don't load from a hand-assembled `.app`; Sparkle is a framework that `build.sh` copies into `Contents/Frameworks`, so that doesn't apply to it).
 - Swift 6 language mode. UI and pasteboard code is `@MainActor`; Vision and file I/O stay off the main actor.
-- Never log the device token, OCR text, window titles or URLs. Use `os.Logger` (subsystem `com.meezer.capturesampleimages`) with `privacy: .private` for anything user-derived.
+- Never log the device token, OCR text, window titles or URLs. Use `os.Logger` (subsystem `com.meezer.capturesampleimages`) with `privacy: .private` for anything user-derived, and log errors as `LogText.describe(error)` (type, domain and code only: descriptions carry paths and server text). `bin/check.sh` fails on a log call that makes such text public.
 - Never move, rename, modify or delete files in the user's screenshot folder.
 
 ## Design
@@ -149,8 +149,8 @@ Output lands in `mac/release/` (gitignored). Notarization takes about a minute p
 
 ## Where data lives
 
-- Settings: `UserDefaults` (domain `com.meezer.capturesampleimages`). The `apiBase` key overrides the API host for development: `defaults write com.meezer.capturesampleimages apiBase http://…`.
-- Captures, thumbnails and the upload queue: `~/Library/Application Support/Capture/` (`records.json`, `images/`, `thumbs/`; the newest 50).
+- Settings: `UserDefaults` (domain `com.meezer.capturesampleimages`). The `apiBase` key overrides the API host for development: `defaults write com.meezer.capturesampleimages apiBase https://…` (plain http only to localhost; anything else is ignored).
+- Captures, thumbnails and the upload queue: `~/Library/Application Support/Capture/` (`records.json`, `images/`, `thumbs/`; the newest 50), readable by the user only (0700 folders, 0600 files). An unreadable `records.json` is moved aside to `records.json.bad`, never overwritten.
 - Control-Shift-4 captures land in `~/Library/Caches/com.meezer.capturesampleimages/hotkey/` and are deleted once stored.
 - Device token: login Keychain, service `com.meezer.capturesampleimages`, account `deviceToken`.
 

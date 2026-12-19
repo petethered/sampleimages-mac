@@ -1,0 +1,25 @@
+# The public repo's CI: copied to .github/workflows/mac.yml by bin/publish-public-repos.sh, where the
+# repo root is this mac/ folder. Builds the app and runs bin/check.sh (privacy check, release helper
+# tests, unit tests). Tests that need a person at the Mac (Screen Recording) aren't in the suite.
+name: mac
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: xcodebuild -version && swift --version
+      - name: check
+        run: bin/check.sh
+      - name: logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-logs
+          path: .build/check-logs/
