@@ -41,7 +41,7 @@ bin/check.sh            # build, privacy check on log calls, release helper test
 bin/build.sh --install  # build, sign and install to /Applications (needs a Developer ID identity)
 ```
 
-The code is in two targets: `CaptureCore` (the testable logic: capture pipeline, upload queue, image handling, the scrolling-capture stitcher, realtime) and `Capture` (the menu-bar app). "Capture" was the product's name before it became SampleImages; code names, the bundle ID and storage folders kept it so installed copies keep their settings and sign-in.
+The code is in three targets: `CaptureCore` (the logic, with no UI framework: capture pipeline, upload queue, image handling, the scrolling-capture stitcher, realtime), `CapturePlatform` (the AppKit and Carbon adapters: pasteboard, global shortcuts, drops) and `Capture` (the menu-bar app, whose model is built from injected dependencies so it's tested too). "Capture" was the product's name before it became SampleImages; code names, the bundle ID and storage folders kept it so installed copies keep their settings and sign-in.
 
 ## Licence
 

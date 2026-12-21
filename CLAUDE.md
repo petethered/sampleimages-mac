@@ -4,10 +4,11 @@ The SampleImages menu-bar app (Capture until 1.0.4; the bundle ID, Application S
 
 ## Layout
 
-- `Package.swift`: SwiftPM only, with no `.xcodeproj`. Three targets:
-  - `CaptureCore` (library): all the logic, behind small protocols so tests can swap in fakes.
-  - `Capture` (executable): the thin SwiftUI shell.
-  - `CaptureCoreTests` (Swift Testing).
+- `Package.swift`: SwiftPM only, with no `.xcodeproj`. Targets (design: `docs/specs/2026-12-21-structural-refactors-design.md`):
+  - `CaptureCore` (library): all the logic, behind small protocols so tests can swap in fakes. **No UI framework:** `bin/check.sh` fails if it, or `CaptureCoreTests`, imports AppKit, Carbon, SwiftUI or Cocoa (`core_ui_imports` in `bin/lib.sh`).
+  - `CapturePlatform` (library): the AppKit and Carbon adapters: `GlobalHotkey`, `PasteboardWatcher`, `ClipboardWriter`, `DropReader`, and the AppKit halves of `KeyCombo` (`display`, `NSEvent` initializers), `FrontApp` and the file-promise receiver.
+  - `Capture` (executable): the SwiftUI app. `AppModel` is built from `AppDependencies`: `AppModel.live()` makes the real set at launch, tests make one from fakes. Its jobs are `AccountSession`, `RealtimeRunner` and `ShortcutController`; the Mac itself is behind `SystemServices`. Folders: `App/`, `Menu/`, `Settings/` (one file per pane), `Scrolling/`, `HUD/`, `Design/`.
+  - Tests (Swift Testing): `CaptureCoreTests` (no AppKit), `CapturePlatformTests`, `CaptureTests` (the app model, through `@testable import Capture`), and `CaptureTestSupport`, a plain target with the shared fakes (one per file in `Fakes/`), fixtures and `EngineHarness`. It imports CaptureCore `@testable`, so `bin/build.sh` builds only the `Capture` product in release. App tests call `model.waitForIdle()`; give `EngineHarness` a real `sleep` for anything that runs `queue.run`, whose ticker spins with an instant one.
 - `Resources/Info.plist`: bundle id `com.meezer.capturesampleimages`, `LSUIElement` (no Dock icon). `__VERSION__`/`__BUILD__` are filled in by `bin/build.sh`.
 - `Resources/Capture.entitlements`: Apple Events only (browser page addresses).
 - `Resources/art/`: the app icon (`AppIcon.svg`, direction A "Viewfinder link", picked 2026-12-14) and the dmg background (`dmg-background.svg`). `bin/make-art.sh` renders them (with `bin/render-svg.swift`, AppKit reads SVG) into `Resources/AppIcon.icns` and `Resources/dmg-background.tiff`, which are committed; rerun it after changing an SVG.
@@ -21,11 +22,11 @@ The SampleImages menu-bar app (Capture until 1.0.4; the bundle ID, Application S
 - `Auth/`: Keychain token.
 - `Image/`: normalising and Vision.
 - `Store/`: records and the upload queue.
-- `Inputs/`: where captures come from (clipboard, folder, Control-Shift-4, drops: `DropReader`, `DropLoader`, `RemoteImageFetcher`) and their context.
+- `Inputs/`: where captures come from (clipboard, folder, Control-Shift-4, drops: `DropLoader`, `RemoteImageFetcher`; reading the drag pasteboard, `DropReader`, is in CapturePlatform) and their context.
 - `Clipboard/`: writing, AI paste, link freshness.
 - `Hotkey/`.
 - `Settings/`.
-- `CaptureEngine.swift`: ties these together.
+- `Engine/`: `CaptureEngine`, the one entry point (ingest, delete, search, the records and the HUD), which forwards to `DropBatcher` (dropped images' batches), `LinkCopier` (the copy buttons and Control-Shift-4's link) and `RemoteSync` (captures made elsewhere) through `EngineContext`. HUD wording is in `HUDMessages.swift`.
 
 ## Commands (from `mac/`)
 
@@ -49,10 +50,10 @@ bin/release.sh --notes "…" [--no-upload]   # notarize, dmg, feed, upload, tag 
 
 Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https://claude.ai/artifact/5QwXU5Uhob5Bh4B2FHgqMw.
 - **Layout:** the newest capture is shown large, with Copy for AI paste as the one accent button. Earlier captures are compact rows with icon actions.
-- **Tokens:** colour, spacing, radii and type live in `Sources/Capture/DesignTokens.swift`. Use them, not literal values.
+- **Tokens:** colour, spacing, radii and type live in `Sources/Capture/Design/DesignTokens.swift`. Use them, not literal values.
 - **Accent:** `#D9542B` is the only accent. Status colours adapt to dark mode.
 - **The menu-bar icon** opens the menu on a left or a right click (`StatusItemDropTarget` turns a right click on the button into a click).
-- **Settings window:** direction S3, "Refined tabs" (picked 2026-12-14 on the same canvas): an icon-over-label tab bar, then right-aligned labels and native controls, with the account header (initial in the accent, status dot) as the signature. `SettingsView.swift`; the selected tab is remembered (`settingsTab`).
+- **Settings window:** direction S3, "Refined tabs" (picked 2026-12-14 on the same canvas): an icon-over-label tab bar, then right-aligned labels and native controls, with the account header (initial in the accent, status dot) as the signature. `Settings/SettingsView.swift` and one file per pane; the selected tab is remembered (`settingsTab`).
 - **Screenshotting the menu:** `open -a /Applications/SampleImages.app --args -openMenuOnLaunch YES` opens the menu at launch; then `screencapture -l <window id>` (the menu window is owned by Capture, with no title).
 - **Screenshotting the settings window:** computer use can't find the app (it isn't indexed), so launch it with `open -a /Applications/SampleImages.app --args -openSettingsOnLaunch YES` (optionally `defaults write com.meezer.capturesampleimages settingsTab capture` first) and capture with `screencapture -l <window id>`.
 
@@ -67,8 +68,8 @@ Direction C, "Latest first", picked by Pete on 2026-12-14 from the canvas https:
 
 ## Live updates (Ably)
 
-- `RealtimeClient` (CaptureCore/Realtime) listens on the account's Ably channel over SSE with `URLSession` bytes, no Ably SDK. `AppModel.startRealtime()` runs it while signed in; it reconnects by itself and calls `engine.catchUp()` on every (re)connect.
-- `CaptureEngine.apply` turns events into store changes: a capture made elsewhere is downloaded and stored with `source: .remote` (shown as "· other device"); deletes remove the record and its files from the app's store, never anything in the screenshot folder.
+- `RealtimeClient` (CaptureCore/Realtime) listens on the account's Ably channel over SSE with `URLSession` bytes, no Ably SDK. `RealtimeRunner` runs it while signed in; it reconnects by itself and calls `engine.catchUp()` on every (re)connect.
+- `CaptureEngine.apply` (`RemoteSync`) turns events into store changes: a capture made elsewhere is downloaded and stored with `source: .remote` (shown as "· other device"); deletes remove the record and its files from the app's store, never anything in the screenshot folder.
 - **Own uploads echo back.** The server's `capture.created` for this Mac's own upload can arrive before the upload's response. The engine waits 3 s, then skips it if the publicId is known or the pixels are already in the store, and a finished upload drops any `.remote` copy of the same capture.
 - `URLSessionSSETransport` splits bytes on newlines itself: `AsyncLineSequence` drops the blank lines that end SSE messages.
 
@@ -105,7 +106,7 @@ Spec `docs/specs/2026-12-15-scrolling-capture-design.md`, plan `docs/plans/2026-
   3. A non-activating `KeyablePanel` beside the area shows the whole image so far (shrunk, `Stitcher.preview`), its height, gap and limit notes, and Done and Cancel.
 - **Frames:** ScreenCaptureKit (`SCStream`, 60 fps max since 1.0.7, BGRA, sRGB) of just the area, with this app excluded from the filter. That's why the overlays and the panel never appear in frames. `FrameSink` stitches on its own queue.
 - **Sessions:** every capture has a session number, checked after each `await` (stream start, finishing), after the gap alert and on stream errors. Leftover work from a cancelled capture can't touch a newer one or upload. Cancel or Esc during "Finishing…" drops the image.
-- **Stitcher** (`CaptureCore/Image/Stitcher.swift`; per-frame measures in `StitchFeatures.swift`, the shrunk preview in `PreviewStrip.swift`). Rebuilt in 1.0.8 after Messages failed almost at once in 1.0.7:
+- **Stitcher** (`CaptureCore/Image/Stitch/`: the frame state machine in `Stitcher.swift`, row and band comparison in `BandMatcher.swift`, placement and chrome in `ChromeMeasure.swift`, output in `Stitcher+Output.swift`, per-frame measures in `StitchFeatures.swift`; the shrunk preview in `Image/PreviewStrip.swift`). Rebuilt in 1.0.8 after Messages failed almost at once in 1.0.7:
   - **Placing a frame.** Each frame is matched to the reference (the last accepted frame). It's cut into up to 16 vertical bands; each band finds its own offset by correlating its per-row edge energy with the reference's (ZNCC, coarse then row by row, over pairs where a row changed; blank pairs count once something moved). The offset most bands agree on wins (votes within 2 rows count together; at least a fifth of the rows must overlap). Bands that disagree are outvoted: a bubble that stays put, columns drawn a frame late, shading. When the bands' offset doesn't check out (it and ±2 are tried), exact row hashes vote as before.
   - **Checking it.** The offset must line up row by row in the columns that agree (a `BandMask`): 80% of the rows with something in them. Rows match if their colours are near (1.0.7's fuzzy rule) or, failing that, their shapes (grey steps between pixels): Messages shades bubbles by screen position, so colours never match as they scroll. A band with detail that stays put while the rest moves is left out without counting against the offset (a fixed sidebar can't veto a scroll).
   - **No movement.** If the bands agree on 0, it's a change in place and becomes the reference (before the first move, it's also what the image shows). If nothing places a frame and under 25% of the band rows with something in them changed, it's in place too.
