@@ -9,6 +9,8 @@ import CaptureTestSupport
 /// Off unless STITCH_FRAMES_DIR names a folder of PNG frames (sorted by name, all one size);
 /// it writes stitched.png there and expects the height in STITCH_EXPECT_HEIGHT, if given. No frame
 /// may be lost (STITCH_ALLOW_LOST=1 allows a capture that really was scrolled too far).
+/// Its prints are its report, read by whoever is tuning: the time per frame, the outcome counts,
+/// and with STITCH_TRACE each frame's outcome. A normal `swift test` skips it, so they never show.
 struct StitcherRealFramesTests {
     static let dir = ProcessInfo.processInfo.environment["STITCH_FRAMES_DIR"]
 
