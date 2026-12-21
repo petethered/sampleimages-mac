@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct CaptureApp: App {
-    @State private var model = AppModel()
+    @State private var model = AppModel.live()
     @State private var hud = HUDController()
 
     var body: some Scene {

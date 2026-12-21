@@ -4,60 +4,6 @@ import Testing
 @testable import CaptureCore
 import CaptureTestSupport
 
-struct FakeAnalyzer: ImageAnalyzing {
-    func analyze(_ image: CGImage) async -> ImageAnalysis { ImageAnalysis(ocr: "Error 502", tags: ["terminal"]) }
-}
-
-/// An engine wired to fakes: temp store, scripted API, recording clipboard, settable clock.
-@MainActor
-final class EngineHarness {
-    let root = tempDir()
-    let clipboard = RecordingClipboard()
-    let settings = AppSettings(defaults: UserDefaults(suiteName: "capture-tests-\(UUID().uuidString)")!)
-    let now = Locked(Date(timeIntervalSince1970: 1_797_000_000))
-    let api: FakeAPI
-    let store: LocalStore
-    let queue: UploadQueue
-    var engine: CaptureEngine!
-
-    init(api: FakeAPI = FakeAPI()) {
-        self.api = api
-        store = LocalStore(root: root)
-        let now = self.now
-        queue = UploadQueue(store: store, api: api, clock: { now.get() }, sleep: { _ in })
-        engine = CaptureEngine(
-            settings: settings, store: store, queue: queue, api: api, analyzer: FakeAnalyzer(),
-            context: ContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
-            writer: clipboard,
-            clock: { now.get() }, settle: { _ in })
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(at: root)
-    }
-
-    let terminal = FrontApp(name: "Terminal", bundleID: "com.apple.Terminal", pid: 1)
-    let png = Fixtures.encode(Fixtures.blocks(seed: 4), as: .png)
-
-    func upload() async {
-        let engine = self.engine!
-        await queue.drain { r in await engine.recordDidChange(r) }
-    }
-
-    func advance(_ seconds: TimeInterval) { now.mutate { $0 = $0.addingTimeInterval(seconds) } }
-    var clipboardString: String? { clipboard.string }
-
-    /// Puts an uploaded record in the store whose links were fetched `age` seconds ago.
-    func uploadedRecord(age: TimeInterval, remote: RemoteCapture) async throws -> CaptureRecord {
-        var r = CaptureRecord.sample(createdAt: now.get(), status: .uploaded)
-        r.remote = remote
-        r.remoteFetchedAt = now.get().addingTimeInterval(-age)
-        try await store.add(r, image: png, thumb: Data())
-        await engine.reload()
-        return r
-    }
-}
-
 @MainActor
 struct CaptureEngineTests {
     @Test func clipboardImageQueued() async {

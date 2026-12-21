@@ -5,27 +5,6 @@ import Testing
 import CaptureTestSupport
 
 /// Records each script and answers with a canned string after an optional delay.
-final class FakeScripts: ScriptRunning, @unchecked Sendable {
-    let calls = Locked<[String]>([])
-    let reply: String?
-    let delay: Duration
-    let ignoresCancellation: Bool
-    init(reply: String?, delay: Duration = .zero, ignoresCancellation: Bool = false) {
-        self.reply = reply; self.delay = delay; self.ignoresCancellation = ignoresCancellation
-    }
-    func run(_ source: String, timeout: Duration) async -> String? {
-        calls.mutate { $0.append(source) }
-        if ignoresCancellation {
-            // Like a runner stuck in a system call: cancellation can't end it early.
-            let seconds = Double(delay.components.seconds)
-            await withCheckedContinuation { c in DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { c.resume() } }
-        } else if delay > .zero {
-            try? await Task.sleep(for: delay)
-        }
-        return reply
-    }
-}
-
 struct CaptureContextTests {
     private func provider(_ scripts: FakeScripts, timeout: Duration = .seconds(2)) -> ContextProvider {
         ContextProvider(scripts: scripts, windowTitle: { _ in "ssh user@host" }, timeout: timeout)

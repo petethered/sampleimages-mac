@@ -19,6 +19,7 @@ let package = Package(
         .target(name: "CaptureTestSupport", dependencies: ["CaptureCore"], path: "Tests/CaptureTestSupport"),
         .testTarget(name: "CaptureCoreTests", dependencies: ["CaptureCore", "CaptureTestSupport"]),
         .testTarget(name: "CapturePlatformTests", dependencies: ["CapturePlatform", "CaptureTestSupport"]),
+        .testTarget(name: "CaptureTests", dependencies: ["Capture", "CaptureTestSupport"]),
     ],
     swiftLanguageModes: [.v6]
 )

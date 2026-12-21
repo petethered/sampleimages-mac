@@ -18,8 +18,11 @@ public final class FakeAPI: CaptureAPI, @unchecked Sendable {
 
     public var uploadCount: Int { uploadedFilenames.get().count }
 
+    /// What signIn(…) answers.
+    public let signInResult = Locked<Result<(token: String, emailVerified: Bool), APIError>>(.success(("token", true)))
+
     public func signIn(email: String, password: String, deviceName: String) async throws -> (token: String, emailVerified: Bool) {
-        ("token", true)
+        try signInResult.get().get()
     }
 
     public func upload(file: Data, mime: String, filename: String, meta: CaptureMeta) async throws -> UploadResult {
@@ -57,7 +60,10 @@ public final class FakeAPI: CaptureAPI, @unchecked Sendable {
         return c
     }
 
-    public func me() async throws -> (email: String, emailVerified: Bool) { ("test@example.com", true) }
+    /// What me() answers.
+    public let meResult = Locked<Result<(email: String, emailVerified: Bool), APIError>>(.success(("test@example.com", true)))
+
+    public func me() async throws -> (email: String, emailVerified: Bool) { try meResult.get().get() }
 
     public let recent = Locked<[RemoteCapture]>([])
     public let downloads = Locked<[String: Data]>([:])
