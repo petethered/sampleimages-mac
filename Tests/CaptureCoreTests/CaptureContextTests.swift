@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// Records each script and answers with a canned string after an optional delay.
 final class FakeScripts: ScriptRunning, @unchecked Sendable {

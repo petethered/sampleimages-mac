@@ -24,3 +24,9 @@ summary() {
     [[ ${#SUMMARY[@]} -gt 0 ]] && printf '%s\n' "${SUMMARY[@]}"
     return 0
 }
+
+# Files under $1 that import a UI framework (AppKit, Carbon, SwiftUI, Cocoa), one per line.
+# CaptureCore must have none: its AppKit adapters live in CapturePlatform.
+core_ui_imports() {
+    grep -rlE '^[[:space:]]*(@preconcurrency[[:space:]]+)?import[[:space:]]+(AppKit|Carbon|SwiftUI|Cocoa)([^[:alnum:]_]|$)' "$1" || true
+}

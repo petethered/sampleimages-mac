@@ -1,5 +1,6 @@
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct SSEParserTests {
     private func feed(_ lines: [String]) -> [SSEMessage] {

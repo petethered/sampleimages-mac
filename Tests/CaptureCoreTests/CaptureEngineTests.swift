@@ -1,17 +1,18 @@
-import AppKit
+import CoreGraphics
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct FakeAnalyzer: ImageAnalyzing {
     func analyze(_ image: CGImage) async -> ImageAnalysis { ImageAnalysis(ocr: "Error 502", tags: ["terminal"]) }
 }
 
-/// An engine wired to fakes: temp store, scripted API, private pasteboard, settable clock.
+/// An engine wired to fakes: temp store, scripted API, recording clipboard, settable clock.
 @MainActor
 final class EngineHarness {
     let root = tempDir()
-    let pasteboard = NSPasteboard(name: .init("capture-tests-\(UUID().uuidString)"))
+    let clipboard = RecordingClipboard()
     let settings = AppSettings(defaults: UserDefaults(suiteName: "capture-tests-\(UUID().uuidString)")!)
     let now = Locked(Date(timeIntervalSince1970: 1_797_000_000))
     let api: FakeAPI
@@ -27,7 +28,7 @@ final class EngineHarness {
         engine = CaptureEngine(
             settings: settings, store: store, queue: queue, api: api, analyzer: FakeAnalyzer(),
             context: ContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
-            writer: ClipboardWriter(pasteboard: pasteboard) { _ in },
+            writer: clipboard,
             clock: { now.get() }, settle: { _ in })
     }
 
@@ -44,7 +45,7 @@ final class EngineHarness {
     }
 
     func advance(_ seconds: TimeInterval) { now.mutate { $0 = $0.addingTimeInterval(seconds) } }
-    var clipboardString: String? { pasteboard.string(forType: .string) }
+    var clipboardString: String? { clipboard.string }
 
     /// Puts an uploaded record in the store whose links were fetched `age` seconds ago.
     func uploadedRecord(age: TimeInterval, remote: RemoteCapture) async throws -> CaptureRecord {
@@ -117,7 +118,7 @@ struct CaptureEngineTests {
 
     @Test func scrollingLinkCopiedAfterLongUpload() async {
         let h = EngineHarness()
-        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded(clipboardChangeCount: h.pasteboard.changeCount))
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded(clipboardChangeCount: h.clipboard.changeCount))
         h.advance(300)
         await h.upload()
         #expect(h.clipboardString == RemoteCapture.sample().url)
@@ -126,9 +127,8 @@ struct CaptureEngineTests {
 
     @Test func scrollingLinkNotCopiedAfterClipboardChanged() async {
         let h = EngineHarness()
-        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded(clipboardChangeCount: h.pasteboard.changeCount))
-        h.pasteboard.clearContents()
-        h.pasteboard.setString("other", forType: .string)
+        await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil, copyLink: .whenUploaded(clipboardChangeCount: h.clipboard.changeCount))
+        h.clipboard.userCopied("other")
         await h.upload()
         #expect(h.clipboardString == "other")
         #expect(h.engine.hudMessage == "Link ready in SampleImages")
@@ -136,10 +136,9 @@ struct CaptureEngineTests {
 
     @Test func scrollingLinkNotCopiedAfterCopyDuringAnalysis() async {
         let h = EngineHarness()
-        let atDone = h.pasteboard.changeCount
+        let atDone = h.clipboard.changeCount
         // Copied after Done, while the tall image was still being read.
-        h.pasteboard.clearContents()
-        h.pasteboard.setString("other", forType: .string)
+        h.clipboard.userCopied("other")
         await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil,
                               copyLink: .whenUploaded(clipboardChangeCount: atDone))
         await h.upload()
@@ -149,7 +148,7 @@ struct CaptureEngineTests {
     @Test func scrollingStillUploadingSaysItWillCopy() async throws {
         let h = EngineHarness()
         let id = try #require(await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil,
-                                                    copyLink: .whenUploaded(clipboardChangeCount: h.pasteboard.changeCount)))
+                                                    copyLink: .whenUploaded(clipboardChangeCount: h.clipboard.changeCount)))
         await h.engine.hotkeyDeadlinePassed(id)
         #expect(h.engine.hudMessage == "Uploading… the link will be copied when it's done")
     }
@@ -166,8 +165,7 @@ struct CaptureEngineTests {
     @Test func hotkeyLateUploadDoesNotTouchClipboard() async {
         let h = EngineHarness()
         await h.engine.ingest(h.png, source: .hotkey, frontmost: h.terminal, filename: nil)
-        h.pasteboard.clearContents()
-        h.pasteboard.setString("something the user copied since", forType: .string)
+        h.clipboard.userCopied("something the user copied since")
         h.advance(61)
         await h.upload()
         #expect(h.clipboardString == "something the user copied since")
@@ -258,8 +256,8 @@ struct CaptureEngineTests {
         let h = EngineHarness()
         await h.engine.ingest(h.png, source: .clipboard, frontmost: nil, filename: nil)
         await h.engine.copyImage(h.engine.records[0].id)
-        #expect(h.pasteboard.data(forType: .png) == h.png)
-        #expect(h.pasteboard.types?.contains(ClipboardWriter.selfType) == true)
+        #expect(h.clipboard.png == h.png)
+        #expect(h.clipboard.writes.last == .image(h.png))
     }
 
     @Test func searchMatchesAllTerms() async throws {

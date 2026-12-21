@@ -10,9 +10,15 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
     ],
     targets: [
+        // The app's logic, with no UI framework (bin/check.sh enforces it).
         .target(name: "CaptureCore"),
-        .executableTarget(name: "Capture", dependencies: ["CaptureCore", .product(name: "Sparkle", package: "Sparkle")]),
-        .testTarget(name: "CaptureCoreTests", dependencies: ["CaptureCore"]),
+        // The AppKit and Carbon adapters: pasteboard, global hotkeys, drops.
+        .target(name: "CapturePlatform", dependencies: ["CaptureCore"]),
+        .executableTarget(name: "Capture", dependencies: ["CaptureCore", "CapturePlatform", .product(name: "Sparkle", package: "Sparkle")]),
+        // Fakes and fixtures shared by the test targets. Never shipped.
+        .target(name: "CaptureTestSupport", dependencies: ["CaptureCore"], path: "Tests/CaptureTestSupport"),
+        .testTarget(name: "CaptureCoreTests", dependencies: ["CaptureCore", "CaptureTestSupport"]),
+        .testTarget(name: "CapturePlatformTests", dependencies: ["CapturePlatform", "CaptureTestSupport"]),
     ],
     swiftLanguageModes: [.v6]
 )

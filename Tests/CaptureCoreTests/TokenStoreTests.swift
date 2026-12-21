@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct TokenStoreTests {
     @Test func keychainRoundTrip() throws {

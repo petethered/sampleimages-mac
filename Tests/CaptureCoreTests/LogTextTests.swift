@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct LogTextTests {
     @Test func nsErrorKeepsDomainAndCodeOnly() {

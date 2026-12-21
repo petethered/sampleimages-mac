@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct FolderWatcherTests {
     /// Waits up to `seconds` for `condition`.

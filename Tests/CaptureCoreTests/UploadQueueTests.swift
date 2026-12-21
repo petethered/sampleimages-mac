@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct UploadQueueTests {
     /// A store with `count` queued records, oldest first in the returned array.

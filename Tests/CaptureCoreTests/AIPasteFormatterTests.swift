@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct AIPasteFormatterTests {
     let utc = TimeZone(identifier: "UTC")!

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// A tall "page" of rows, each a distinct seeded pattern unless marked blank. Frames are windows onto it.
 private struct Page {

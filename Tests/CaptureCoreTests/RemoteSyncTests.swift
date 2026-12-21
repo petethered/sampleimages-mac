@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// Captures made elsewhere (another Mac, the web) arriving over the realtime channel.
 @MainActor

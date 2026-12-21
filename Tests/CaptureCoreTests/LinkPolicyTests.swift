@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// A private link whose token claims `expiry`, laid out like api/src/LinkToken.php.
 func privateLink(expiry: Date, id: String = "7fKq2ZxN9mWb4RtY") -> String {

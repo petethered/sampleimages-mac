@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// One scripted SSE connection: lines to deliver, clock moves, and how it ends.
 enum SSEStep: Sendable { case line(String), advance(TimeInterval), fail }

@@ -1,7 +1,7 @@
-import AppKit
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct RemoteImageFetcherTests {
     @Test func onlyPublicAddressesCount() {

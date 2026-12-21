@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import UniformTypeIdentifiers
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct PasteboardFilterTests {
     struct Case: Sendable, CustomTestStringConvertible {

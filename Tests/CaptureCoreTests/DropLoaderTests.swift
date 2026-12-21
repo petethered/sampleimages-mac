@@ -1,7 +1,7 @@
-import AppKit
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct DropLoaderTests {
     let png = Fixtures.encode(Fixtures.blocks(seed: 3), as: .png)

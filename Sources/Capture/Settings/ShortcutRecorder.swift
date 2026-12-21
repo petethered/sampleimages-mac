@@ -1,5 +1,6 @@
 import AppKit
 import CaptureCore
+import CapturePlatform
 import SwiftUI
 
 /// Click, then press the new shortcut. Esc cancels; a key without ⌃, ⌥ or ⌘ is ignored.

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 struct APIClientTests {
     private let base = URL(string: "https://api.example.test")!

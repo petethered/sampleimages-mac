@@ -1,7 +1,7 @@
-import AppKit
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 @MainActor
 struct DropIngestTests {
@@ -37,14 +37,35 @@ struct DropIngestTests {
         let h = EngineHarness(api: FakeAPI(uploads: ["A", "B", "C"].map { .ok(UploadResult(capture: .sample(id: "id\($0)"), existing: false)) }))
         await h.engine.ingestDropped([image(1, name: "1.png"), image(2, name: "2.png"), image(3, name: "3.png")],
                                      skipped: 0, failedDownloads: 0, frontmost: nil)
-        let before = h.pasteboard.changeCount
+        let before = h.clipboard.changeCount
         await h.upload()
         let expected = ["1.png", "2.png", "3.png"].compactMap { url(h, $0) }
         #expect(expected.count == 3)
         #expect(Set(expected).count == 3)
         #expect(h.clipboardString == expected.joined(separator: "\n"))
-        #expect(h.pasteboard.changeCount == before + 1)
+        #expect(h.clipboard.changeCount == before + 1)
         #expect(h.engine.hudMessage == "✓ 3 links copied")
+    }
+
+    /// A drop's batch, its link copy and a capture arriving from elsewhere share the engine's
+    /// store and clipboard (and, after the split, three helpers): none may lose the others' work.
+    @Test func batchCopiesWhileRemoteSyncRuns() async {
+        let h = EngineHarness(api: FakeAPI(uploads: ["A", "B"].map { .ok(UploadResult(capture: .sample(id: "id\($0)"), existing: false)) }))
+        await h.engine.ingestDropped([image(1, name: "1.png"), image(2, name: "2.png")],
+                                     skipped: 0, failedDownloads: 0, frontmost: nil)
+        var elsewhere = RemoteCapture.sample(id: "RRRRRRRRRRRRRRRR")
+        elsewhere.createdAt = 1_797_000_100
+        h.api.byId.mutate { $0[elsewhere.publicId] = .success(elsewhere) }
+        h.api.downloads.mutate { $0[elsewhere.privateUrl] = Fixtures.encode(Fixtures.blocks(seed: 9), as: .png) }
+        await h.engine.apply(RealtimeEvent(kind: .created, publicId: elsewhere.publicId))
+        await h.upload()
+        await h.engine.waitForRemoteWork()
+        let expected = ["1.png", "2.png"].compactMap { url(h, $0) }
+        #expect(expected.count == 2)
+        #expect(h.clipboardString == expected.joined(separator: "\n"))
+        #expect(h.engine.hudMessage == "✓ 2 links copied")
+        #expect(h.engine.records.count == 3)
+        #expect(h.engine.records.contains { $0.remote?.publicId == elsewhere.publicId && $0.source == .remote })
     }
 
     @Test func alreadyCapturedImageCountsAsUploaded() async throws {
@@ -52,7 +73,7 @@ struct DropIngestTests {
         let first = image(1, name: "a.png")
         await h.engine.ingest(first.data, source: .clipboard, frontmost: nil, filename: nil)
         await h.upload()
-        h.pasteboard.clearContents()
+        h.clipboard.userCleared()
         await h.engine.ingestDropped([first], skipped: 0, failedDownloads: 0, frontmost: nil)
         #expect(h.clipboardString == RemoteCapture.sample().url)
         #expect(h.engine.hudMessage == "✓ Link copied")
@@ -62,8 +83,7 @@ struct DropIngestTests {
     @Test func uploadAfterSixtySecondsCopiesNothingAndSaysLinksReady() async {
         let h = EngineHarness()
         await h.engine.ingestDropped([image(1)], skipped: 0, failedDownloads: 0, frontmost: nil)
-        h.pasteboard.clearContents()
-        h.pasteboard.setString("copied since", forType: .string)
+        h.clipboard.userCopied("copied since")
         h.advance(61)
         await h.upload()
         #expect(h.clipboardString == "copied since")

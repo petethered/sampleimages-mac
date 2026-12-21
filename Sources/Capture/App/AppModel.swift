@@ -1,5 +1,6 @@
 import AppKit
 import CaptureCore
+import CapturePlatform
 import Observation
 import ServiceManagement
 import SystemConfiguration

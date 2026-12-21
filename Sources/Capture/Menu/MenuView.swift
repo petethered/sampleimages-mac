@@ -1,4 +1,5 @@
 import CaptureCore
+import CapturePlatform
 import SwiftUI
 
 /// The window that opens from the menu-bar icon (direction C): the newest capture large,

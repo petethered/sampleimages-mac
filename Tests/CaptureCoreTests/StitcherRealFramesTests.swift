@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// Stitches real screenshots of a scrolled page, for tuning the matcher on real text rendering.
 /// Off unless STITCH_FRAMES_DIR names a folder of PNG frames (sorted by name, all one size);

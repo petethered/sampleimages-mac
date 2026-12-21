@@ -21,9 +21,10 @@ banner "SampleImages build"
 step "version $VERSION ($BUILD), identity: $IDENTITY"
 note "version: $VERSION ($BUILD)"
 
-step "swift build -c release --arch arm64"
+step "swift build -c release --arch arm64 --product Capture"
+# Only the app product: the test-support target imports CaptureCore @testable, which a release build refuses.
 mkdir -p build
-if ! swift build -c release --arch arm64 >build/build.log 2>&1; then
+if ! swift build -c release --arch arm64 --product Capture >build/build.log 2>&1; then
     grep -E 'error:' build/build.log | head -20
     fail "release build failed, see build/build.log"; summary FAIL; exit 1
 fi

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// Deleting a capture from the menu: on the server first, then here. Never the screenshot folder.
 @MainActor

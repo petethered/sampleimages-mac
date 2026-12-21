@@ -30,6 +30,19 @@ if [[ -n "$PRIVACY" ]]; then
 fi
 ok "no log call makes user data public"; note "privacy check: ok"
 
+step "core imports: CaptureCore uses no UI framework"
+# Its AppKit and Carbon adapters live in CapturePlatform (bin/test-core-imports.sh tests the rule itself).
+if ! CORE_LINE=$(bin/test-core-imports.sh 2>&1); then
+    echo "$CORE_LINE"; fail "core-imports tests failed"; summary FAIL; exit 1
+fi
+UI_IMPORTS=$(core_ui_imports Sources/CaptureCore; core_ui_imports Tests/CaptureCoreTests)
+if [[ -n "$UI_IMPORTS" ]]; then
+    echo "$UI_IMPORTS"
+    fail "$(echo "$UI_IMPORTS" | wc -l | tr -d ' ') CaptureCore or CaptureCoreTests file(s) import AppKit, Carbon, SwiftUI or Cocoa: move that code to CapturePlatform"
+    summary FAIL; exit 1
+fi
+ok "CaptureCore and its tests import no AppKit, Carbon, SwiftUI or Cocoa ($CORE_LINE)"; note "core imports: ok ($CORE_LINE)"
+
 step "release helpers (bin/test-release.sh)"
 if RELEASE_LINE=$(bin/test-release.sh 2>&1); then
     ok "$RELEASE_LINE"; note "$RELEASE_LINE"

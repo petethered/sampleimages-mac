@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 
@@ -25,11 +24,6 @@ public struct FrontApp: Sendable, Equatable {
 
     public init(name: String?, bundleID: String?, pid: pid_t, windowTitle: String? = nil) {
         self.name = name; self.bundleID = bundleID; self.pid = pid; self.windowTitle = windowTitle
-    }
-
-    @MainActor
-    public init(_ app: NSRunningApplication) {
-        self.init(name: app.localizedName, bundleID: app.bundleIdentifier, pid: app.processIdentifier)
     }
 }
 

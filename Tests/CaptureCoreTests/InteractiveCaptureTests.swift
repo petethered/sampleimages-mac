@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CaptureCore
+import CaptureTestSupport
 
 /// Pretends to be screencapture: records arguments and optionally writes the output file.
 final class FakeProcess: ProcessRunning, @unchecked Sendable {

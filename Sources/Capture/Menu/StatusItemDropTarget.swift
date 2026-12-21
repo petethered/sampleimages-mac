@@ -1,5 +1,6 @@
 import AppKit
 import CaptureCore
+import CapturePlatform
 import os
 import SwiftUI
 

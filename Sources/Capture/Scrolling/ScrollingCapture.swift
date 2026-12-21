@@ -1,5 +1,6 @@
 import AppKit
 import CaptureCore
+import CapturePlatform
 import CoreMedia
 import ScreenCaptureKit
 import SwiftUI
