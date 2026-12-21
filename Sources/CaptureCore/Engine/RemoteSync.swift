@@ -94,9 +94,13 @@ final class RemoteSync {
 
     // MARK: - Private
 
+    /// Runs `job` in the background until it finishes, keeping the engine alive meanwhile (as it
+    /// did when this lived in the engine): `context` is unowned, and the job reads it across awaits.
     private func track(_ job: @escaping @MainActor () async -> Void) {
         let id = UUID()
+        let engine = context
         work[id] = Task {
+            defer { withExtendedLifetime(engine) {} }
             await job()
             self.work[id] = nil
         }
@@ -133,6 +137,7 @@ final class RemoteSync {
             log.info("couldn't download a capture from elsewhere")
             return
         }
+        // Decoding and thumbnailing are CPU work, and RemoteSync is main-actor: run them detached.
         let prepared = await Task.detached(priority: .utility) { () -> (NormalizedImage, Data)? in
             guard let image = try? ImageNormalizer.normalize(bytes) else { return nil }
             return (image, ImageNormalizer.thumbnail(image.data) ?? Data())

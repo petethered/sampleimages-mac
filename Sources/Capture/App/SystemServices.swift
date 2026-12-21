@@ -5,7 +5,7 @@ import ServiceManagement
 import SystemConfiguration
 import os
 
-/// What the app model asks of the Mac itself. `LiveSystem` is the real one; tests use a fake.
+/// What the app model asks of the Mac itself. `LiveSystem` is the real one; tests use `FakeSystem`.
 @MainActor
 protocol SystemServices: AnyObject {
     /// The app in front, as a capture's context.
@@ -22,22 +22,6 @@ protocol SystemServices: AnyObject {
     func onWake(_ handler: @escaping @MainActor () -> Void)
     func screenshotSettings() -> ScreenshotSettings
 }
-
-/// Watches the screenshot folder. `FolderWatcher` conforms.
-protocol FolderWatching: AnyObject {
-    func start() -> Bool
-    func stop()
-}
-
-extension FolderWatcher: FolderWatching {}
-
-/// Watches the clipboard. `PasteboardWatcher` conforms.
-@MainActor
-protocol ClipboardWatching: AnyObject {
-    func start()
-}
-
-extension PasteboardWatcher: ClipboardWatching {}
 
 @MainActor
 final class LiveSystem: SystemServices {

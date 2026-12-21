@@ -21,8 +21,3 @@ public enum HUDMessage {
     public static let downloadFailed = "Couldn't download that image"
     public static func linksCopied(_ n: Int) -> String { n == 1 ? linkCopied : "✓ \(n) links copied" }
 }
-
-extension CaptureEngine {
-    /// The messages under their old name, so call sites read `CaptureEngine.HUDMessage.…`.
-    public typealias HUDMessage = CaptureCore.HUDMessage
-}

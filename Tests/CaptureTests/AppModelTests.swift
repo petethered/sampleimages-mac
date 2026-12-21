@@ -4,66 +4,6 @@ import Testing
 @testable import CaptureCore
 import CaptureTestSupport
 
-/// An app model built from fakes: the engine harness's store, queue and API, an in-memory
-/// token, and a fake Mac.
-@MainActor
-final class AppHarness {
-    let h: EngineHarness
-    let tokens: MemoryTokenStore
-    let system = FakeSystem()
-    let realtime = FakeRealtime()
-    var refused: [KeyCombo] = []
-    var refuseAll = false
-    private(set) var hotkeys: [FakeHotkey] = []
-    private(set) var folderWatchers: [FakeFolderWatcher] = []
-    private(set) var scrollingStarts = 0
-
-    init(token: String? = nil, api: FakeAPI = FakeAPI()) {
-        h = EngineHarness(api: api, sleep: { try await Task.sleep(for: $0) })
-        tokens = MemoryTokenStore(token)
-    }
-
-    var api: FakeAPI { h.api }
-
-    lazy var model: AppModel = AppModel(dependencies: AppDependencies(
-        settings: h.settings, tokens: tokens, api: h.api, store: h.store, queue: h.queue, engine: h.engine,
-        system: system,
-        makeClipboardWatcher: { _ in FakeClipboardWatcher() },
-        makeFolderWatcher: { [unowned self] _, _, _ in
-            let watcher = FakeFolderWatcher()
-            folderWatchers.append(watcher)
-            return watcher
-        },
-        makeHotkey: { [unowned self] onPress in
-            let hotkey = FakeHotkey(onPress: onPress) { [unowned self] combo in refuseAll || refused.contains(combo) }
-            hotkeys.append(hotkey)
-            return hotkey
-        },
-        makeRealtime: { [realtime] in realtime },
-        interactiveCapture: { nil },
-        startScrollingCapture: { [unowned self] in scrollingStarts += 1 },
-        startTimers: false))
-
-    /// Builds the model and lets its launch work finish.
-    func start() async -> AppModel {
-        let model = self.model
-        await model.waitForIdle()
-        return model
-    }
-}
-
-/// Polls until `condition` holds, for work the model hands to the upload queue or realtime.
-@MainActor
-func eventually(_ condition: () -> Bool, timeout: Duration = .seconds(5)) async -> Bool {
-    let clock = ContinuousClock()
-    let end = clock.now + timeout
-    while clock.now < end {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return condition()
-}
-
 @MainActor
 struct AppModelTests {
     // MARK: - Account
@@ -113,14 +53,18 @@ struct AppModelTests {
 
     @Test func quickSignOutAndInKeepsLive() async {
         let a = AppHarness()
+        a.realtime.holdAfterCancel()
         let model = await a.start()
         await model.signIn(email: "a@example.com", password: "pw", deviceName: "Test Mac")
+        #expect(await eventually { a.realtime.runs == 1 })
         model.signOut()
         await model.signIn(email: "a@example.com", password: "pw", deviceName: "Test Mac")
-        // The first listener ends after the second started: it mustn't clear the new one.
-        #expect(await eventually { a.realtime.cancelled == 1 })
-        #expect(model.liveUpdatesOn)
         #expect(await eventually { a.realtime.runs == 2 })
+        // The first listener ends only now, after the second started: it mustn't clear the new one.
+        a.realtime.release()
+        await model.realtime.waitForListenerExit()
+        #expect(a.realtime.returned == 1)
+        #expect(model.liveUpdatesOn)
         a.realtime.endAll()
         #expect(await eventually { !model.liveUpdatesOn })
     }
@@ -141,6 +85,63 @@ struct AppModelTests {
         #expect(await eventually { model.account == nil })
         #expect(a.tokens.read() == nil)
         #expect(await eventually { a.h.engine.hudMessage == "Signed out. Sign in again to upload." })
+    }
+
+    // MARK: - Launch
+
+    @Test func clipboardImagesBecomeCaptures() async {
+        let a = AppHarness()
+        let model = await a.start()
+        #expect(a.clipboardWatcher?.started == true)
+        a.clipboardWatcher?.onImage(a.h.png)
+        await model.waitForIdle()
+        #expect(a.h.engine.records.count == 1)
+        #expect(a.h.engine.records.first?.source == .clipboard)
+    }
+
+    @Test func launchSignedOutTellsTheEngine() async {
+        let a = AppHarness()
+        _ = await a.start()
+        #expect(!a.h.engine.signedIn)
+    }
+
+    @Test func wakeRefreshesFolderAndStaleAccount() async {
+        let a = AppHarness(token: "token")
+        a.api.meResult.set(.failure(.network("offline")))
+        let model = await a.start()
+        #expect(model.account == AppModel.Account(email: "", verified: true))
+        let watchersBefore = a.folderWatchers.count
+        a.system.screenshots = ScreenshotSettings.read(screencapture: ["location": NSTemporaryDirectory() + "moved", "target": "file"],
+                                                       symbolicHotkeys: [:], home: URL(fileURLWithPath: NSTemporaryDirectory()))
+        a.api.meResult.set(.success(("test@example.com", true)))
+        a.system.wake?()
+        await model.waitForIdle()
+        #expect(a.folderWatchers.count == watchersBefore + 1)
+        #expect(model.account == AppModel.Account(email: "test@example.com", verified: true))
+    }
+
+    @Test func shortcutsRunTheirCaptures() async {
+        let a = AppHarness()
+        a.system.screenCaptureAllowed = false
+        let model = await a.start()
+        for hotkey in a.hotkeys { hotkey.onPress() }
+        await model.waitForIdle()
+        #expect(a.scrollingStarts == 1)
+        // Control-Shift-4 gave nothing and Screen Recording is off: say so and open the setting.
+        #expect(a.system.opened == [AppModel.screenRecordingSettings])
+        #expect(a.h.engine.hudMessage?.contains("Screen Recording") == true)
+    }
+
+    @Test func hotkeyCaptureFileIsIngestedAndRemoved() async throws {
+        let a = AppHarness()
+        let file = FileManager.default.temporaryDirectory.appending(path: "hotkey-\(UUID().uuidString).png")
+        try a.h.png.write(to: file)
+        a.interactiveResult = file
+        let model = await a.start()
+        for hotkey in a.hotkeys { hotkey.onPress() }
+        await model.waitForIdle()
+        #expect(a.h.engine.records.first?.source == .hotkey)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     // MARK: - Settings actions
@@ -176,6 +177,8 @@ struct AppModelTests {
         model.setHotkey(cmdK, for: .capture)
         #expect(model.shortcutMessage(for: .capture) == "⌘K is taken by another app. Choose another shortcut in Settings.")
         #expect(model.combo(for: .capture) == old)
+        // …and the system still has the old one.
+        #expect(a.hotkeys.contains { $0.registered == old })
     }
 
     @Test func setHotkeyClashWithOtherAction() async {
@@ -184,14 +187,14 @@ struct AppModelTests {
         model.setHotkey(.controlShift4, for: .capture)
         model.setHotkey(.controlShift4, for: .scrollingCapture)
         #expect(model.shortcutMessage(for: .scrollingCapture) == "⌃⇧4 is already the capture shortcut.")
-        #expect(model.combo(for: .scrollingCapture) != .controlShift4)
+        #expect(model.combo(for: .scrollingCapture) == .controlShiftS)
     }
 
     @Test func refusedShortcutAtLaunchSaysTaken() async {
         let a = AppHarness()
         a.refuseAll = true
         let model = await a.start()
-        #expect(model.shortcutUnavailable == AppModel.takenMessage(.controlShift4))
+        #expect(model.shortcutUnavailable == ShortcutController.takenMessage(.controlShift4))
     }
 
     // MARK: - Captures
@@ -221,6 +224,6 @@ struct AppModelTests {
         model.retry(failed.id)
         await model.waitForIdle()
         let status = await a.h.store.record(id: failed.id)?.status
-        #expect(status != .failed("Server error"))
+        #expect(status == .queued || status == .uploading || status == .uploaded)
     }
 }

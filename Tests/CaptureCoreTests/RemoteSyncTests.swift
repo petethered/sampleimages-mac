@@ -219,4 +219,23 @@ struct RemoteSyncTests {
         #expect(h.engine.pendingRemoteWork == 0)
         #expect(await records().count == 1)
     }
+
+    /// A download from elsewhere still under way keeps the engine alive: the app holds it for
+    /// good, but a test (or any owner) may let go first, and the job must not outlive it.
+    @Test func remoteWorkKeepsTheEngineAlive() async {
+        weak var engine: CaptureEngine?
+        do {
+            let other = EngineHarness()
+            var c = RemoteCapture.sample(id: "KKKKKKKKKKKKKKKK")
+            c.createdAt = 1_797_000_100
+            other.api.byId.mutate { $0[c.publicId] = .success(c) }
+            other.api.downloads.mutate { $0[c.privateUrl] = otherImage(21) }
+            other.api.downloadDelay.set(.milliseconds(300))
+            await other.engine.apply(created(c.publicId))
+            engine = other.engine
+        }
+        // Its owner is gone; the download isn't.
+        #expect(engine != nil)
+        await engine?.waitForRemoteWork()
+    }
 }

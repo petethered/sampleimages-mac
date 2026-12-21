@@ -5,7 +5,7 @@ import CaptureTestSupport
 
 @MainActor
 struct DropIngestTests {
-    typealias HUD = CaptureEngine.HUDMessage
+    typealias HUD = HUDMessage
 
     func image(_ seed: Int, name: String? = nil, source: String? = nil) -> DroppedImage {
         DroppedImage(data: Fixtures.encode(Fixtures.blocks(seed: seed), as: .png), filename: name, sourceURL: source)

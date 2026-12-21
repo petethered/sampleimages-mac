@@ -39,11 +39,11 @@ public final class CaptureEngine {
     @ObservationIgnored private lazy var remote = RemoteSync(context: self, settle: settle)
 
     public init(settings: AppSettings, store: LocalStore, queue: UploadQueue, api: CaptureAPI, analyzer: ImageAnalyzing,
-                context: ContextProvider, writer: ClipboardWriting,
+                contextProvider: ContextProvider, writer: ClipboardWriting,
                 clock: @escaping () -> Date = { Date() },
                 settle: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.settings = settings; self.store = store; self.queue = queue; self.api = api; self.analyzer = analyzer
-        self.contextProvider = context; self.writer = writer; self.clock = clock; self.settle = settle
+        self.contextProvider = contextProvider; self.writer = writer; self.clock = clock; self.settle = settle
     }
 
     /// How long a `capture.created` from elsewhere waits before it's fetched.

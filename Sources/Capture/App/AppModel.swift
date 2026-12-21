@@ -128,6 +128,7 @@ final class AppModel {
 
     /// Reads a file off the main thread and ingests it. `deleteAfter` is only for the app's own cache files.
     private func ingestFile(_ url: URL, source: CaptureSource, frontmost: FrontApp?, filename: String?, deleteAfter: Bool) async {
+        // Off the main actor: the file can be large, and the model is main-actor.
         let data = await Task.detached { try? Data(contentsOf: url) }.value
         if deleteAfter { try? FileManager.default.removeItem(at: url) }
         guard let data else { return }
@@ -192,8 +193,6 @@ final class AppModel {
 
     func signOut() { session.signOut() }
 
-    static func signInMessage(_ error: APIError) -> String { AccountSession.signInMessage(error) }
-
     // MARK: - Actions from the views
 
     func retry(_ id: UUID) {
@@ -241,7 +240,6 @@ final class AppModel {
     func combo(for action: ShortcutAction) -> KeyCombo? { shortcuts.combo(for: action) }
     func shortcutMessage(for action: ShortcutAction) -> String? { shortcuts.messages[action] }
     func setHotkey(_ combo: KeyCombo?, for action: ShortcutAction) { shortcuts.set(combo, for: action) }
-    static func takenMessage(_ combo: KeyCombo) -> String { ShortcutController.takenMessage(combo) }
     /// Stops a shortcut firing while its recorder listens for a new one.
     func pauseHotkey(_ action: ShortcutAction) { shortcuts.pause(action) }
     func resumeHotkey(_ action: ShortcutAction) { shortcuts.resume(action) }

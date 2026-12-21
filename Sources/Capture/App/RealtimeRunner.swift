@@ -15,6 +15,8 @@ final class RealtimeRunner {
     @ObservationIgnored private let makeListener: () -> RealtimeListening
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var runID: UUID?
+    /// Listeners stopped but maybe not yet finished (tests wait on them).
+    @ObservationIgnored private var stopping: [Task<Void, Never>] = []
 
     init(tokens: TokenStoring, engine: CaptureEngine, makeListener: @escaping () -> RealtimeListening) {
         self.tokens = tokens
@@ -44,9 +46,17 @@ final class RealtimeRunner {
     }
 
     func stop() {
+        if let task { stopping.append(task) }
         task?.cancel()
         task = nil
         runID = nil
         isOn = false
+    }
+
+    /// Waits until every listener `stop()` cancelled has finished (tests only).
+    func waitForListenerExit() async {
+        while !stopping.isEmpty {
+            await stopping.removeFirst().value
+        }
     }
 }

@@ -18,7 +18,7 @@ extension AppModel {
         let watcherRef = WeakRef<PasteboardWatcher>()
         let writer = ClipboardWriter { count in watcherRef.value?.ignore(changeCount: count) }
         let engine = CaptureEngine(settings: settings, store: store, queue: queue, api: api, analyzer: VisionAnalyzer(),
-                                   context: ContextProvider(), writer: writer)
+                                   contextProvider: ContextProvider(), writer: writer)
         let interactive = InteractiveCapture(cacheDir: hotkeyCaptureDir)
         let modelRef = WeakRef<AppModel>()
         let scrolling = ScrollingCapture(onFinish: { png, source, clipboard in

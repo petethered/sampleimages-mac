@@ -252,7 +252,7 @@ struct CaptureEngineTests {
         let r = try await h.uploadedRecord(age: 2 * 86_400, remote: remote)
         await h.engine.copyURL(r.id)
         #expect(h.clipboardString == nil)
-        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.deletedOnWeb)
+        #expect(h.engine.hudMessage == HUDMessage.deletedOnWeb)
     }
 
     @Test func copyURLSignedOutRefuses() async throws {
@@ -262,7 +262,7 @@ struct CaptureEngineTests {
         let r = try await h.uploadedRecord(age: 2 * 86_400, remote: remote)
         await h.engine.copyURL(r.id)
         #expect(h.clipboardString == nil)
-        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.signInToCopy)
+        #expect(h.engine.hudMessage == HUDMessage.signInToCopy)
     }
 
     @Test func shareFailureSaysSo() async throws {
@@ -270,7 +270,7 @@ struct CaptureEngineTests {
         let r = try await h.uploadedRecord(age: 60, remote: .sample())
         await h.engine.copyShareURL(r.id)
         #expect(h.clipboardString == nil)
-        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.shareFailed)
+        #expect(h.engine.hudMessage == HUDMessage.shareFailed)
     }
 
     @Test func concurrentDuplicateIngestsMakeOneRecord() async {
@@ -286,14 +286,14 @@ struct CaptureEngineTests {
         h.engine.signedIn = false
         await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
         #expect(h.engine.records.count == 1)
-        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.signInForLink)
+        #expect(h.engine.hudMessage == HUDMessage.signInForLink)
     }
 
     @Test func hotkeyHeldForVerificationSaysSo() async {
         let h = EngineHarness(api: FakeAPI(uploads: [.fail(.emailNotVerified)]))
         await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
         await h.upload()
-        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.verifyForLink)
+        #expect(h.engine.hudMessage == HUDMessage.verifyForLink)
     }
 
     @Test func hotkeyStillUploadingAtDeadlineSaysSo() async {
@@ -301,7 +301,7 @@ struct CaptureEngineTests {
         await h.engine.ingest(h.png, source: .hotkey, frontmost: nil, filename: nil)
         h.advance(61)
         await h.engine.hotkeyDeadlinePassed(h.engine.records[0].id)
-        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.stillUploadingLink)
+        #expect(h.engine.hudMessage == HUDMessage.stillUploadingLink)
     }
 
     @Test func hotkeyDeadlineQuietOnceUploaded() async {
@@ -310,6 +310,6 @@ struct CaptureEngineTests {
         await h.upload()
         h.advance(61)
         await h.engine.hotkeyDeadlinePassed(h.engine.records[0].id)
-        #expect(h.engine.hudMessage == CaptureEngine.HUDMessage.linkCopied)
+        #expect(h.engine.hudMessage == HUDMessage.linkCopied)
     }
 }

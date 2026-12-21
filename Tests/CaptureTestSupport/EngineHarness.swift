@@ -22,7 +22,7 @@ public final class EngineHarness {
         queue = UploadQueue(store: store, api: api, clock: { now.get() }, sleep: sleep)
         engine = CaptureEngine(
             settings: settings, store: store, queue: queue, api: api, analyzer: FakeAnalyzer(),
-            context: ContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
+            contextProvider: ContextProvider(scripts: FakeScripts(reply: nil), windowTitle: { _ in "ssh user@host" }),
             writer: clipboard,
             clock: { now.get() }, settle: { _ in })
     }
