@@ -71,5 +71,25 @@ check "the environment wins over the file" bash -c '
     export RELEASE_HOST=other@host.test RELEASE_DEST=/d RELEASE_KEY=/k NOTARY_PROFILE=p
     load_release_settings "$1/absent.env" && [ "$RELEASE_HOST" = other@host.test ]' _ "$SETTINGS_DIR"
 
+# The public repo step (../bin/public-hook.sh): updates sampleimages-<client> after a release, and a
+# failure warns without failing the release.
+HOOK_DIR=$(mktemp -d); trap 'rm -rf "$SETTINGS_DIR" "$HOOK_DIR"' EXIT
+printf '#!/usr/bin/env bash\necho "$@" >"%s/args"; exit 0\n' "$HOOK_DIR" >"$HOOK_DIR/ok.sh"
+printf '#!/usr/bin/env bash\necho "error: scan gate stopped mac"; exit 1\n' >"$HOOK_DIR/fails.sh"
+chmod +x "$HOOK_DIR/ok.sh" "$HOOK_DIR/fails.sh"
+check "the public hook pushes the client's export" bash -c '
+    source ../bin/public-hook.sh || exit 1
+    out=$(PUBLIC_EXPORT_SCRIPT="$1/ok.sh" public_repo_update mac) && [ "$(cat "$1/args")" = "mac --push" ] \
+        && [[ "$out" == *"sampleimages-mac updated"* ]]' _ "$HOOK_DIR"
+check "a failed export is reported with its error, not hidden" bash -c '
+    source ../bin/public-hook.sh || exit 1
+    ! out=$(PUBLIC_EXPORT_SCRIPT="$1/fails.sh" public_repo_update mac) && [[ "$out" == *"not updated: scan gate stopped mac"* ]]' _ "$HOOK_DIR"
+check "release.sh updates the public repo after tagging" bash -c '
+    tag=$(grep -n "^STAGE=tag" bin/release.sh | cut -d: -f1); hook=$(grep -n "public_repo_update mac" bin/release.sh | cut -d: -f1)
+    [ -n "$tag" ] && [ -n "$hook" ] && [ "$hook" -gt "$tag" ]'
+check "publish-windows.sh updates the public repo after its probes" bash -c '
+    probes=$(grep -n "live probes failed" ../web/bin/publish-windows.sh | cut -d: -f1); hook=$(grep -n "public_repo_update windows" ../web/bin/publish-windows.sh | cut -d: -f1)
+    [ -n "$probes" ] && [ -n "$hook" ] && [ "$hook" -gt "$probes" ]'
+
 if [[ $FAILED -eq 0 ]]; then echo "release-lib: $PASSED passed"; exit 0; fi
 echo "release-lib: $FAILED failed, $PASSED passed"; exit 1

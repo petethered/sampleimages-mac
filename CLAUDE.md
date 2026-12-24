@@ -40,6 +40,7 @@ bin/release.sh --notes "…" [--no-upload]   # notarize, dmg, feed, upload, tag 
 
 ## Rules
 
+- **This folder is published** as the public repo sampleimages-mac at each release (root CLAUDE.md, "Public repos"). Every commit must pass `bin/public-scan.sh . --tree-only mac` from the repo root: no account addresses, hostnames, keys, home paths or private names. Private values go in `credentials/`.
 - **Always build signed** with `Developer ID Application: MEEZER LLC (9D9QLD669R)`, including dev builds. macOS ties the Keychain token and the Screen Recording / Automation permissions to the code signature. An ad-hoc build would re-prompt and lose the token on every rebuild.
 - No third-party dependencies, except Sparkle (SwiftPM resource bundles don't load from a hand-assembled `.app`; Sparkle is a framework that `build.sh` copies into `Contents/Frameworks`, so that doesn't apply to it).
 - Swift 6 language mode. UI and pasteboard code is `@MainActor`; Vision and file I/O stay off the main actor.

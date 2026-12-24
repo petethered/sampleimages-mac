@@ -14,6 +14,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 source bin/lib.sh
 source bin/release-lib.sh
+source ../bin/public-hook.sh
 
 load_release_settings ../credentials/release.env || { fail "release settings missing: see the comment at the top of bin/release.sh"; summary FAIL; exit 1; }
 IDENTITY="Developer ID Application: MEEZER LLC (9D9QLD669R)"
@@ -220,6 +221,16 @@ STAGE=tag
 TAG=mac-v$VERSION
 git tag "$TAG" && git push -q origin "$TAG" || stop "tagging $TAG failed (the release is live: push the tag by hand with  git push origin $TAG)"
 ok "tagged and pushed $TAG"; note "tag: $TAG"
+
+# --- 11. Public repo ----------------------------------------------------------------------------------
+# After the tag, so the export carries it (as v<version>). A failure warns: the release stands.
+STAGE=public-repo
+step "updating the public repo"
+if PUBLIC_LINE=$(public_repo_update mac); then
+    ok "$PUBLIC_LINE"; note "$PUBLIC_LINE"
+else
+    warn "$PUBLIC_LINE (run  bin/publish-public-repos.sh mac --push  from the repo root once fixed)"
+fi
 
 ok "SampleImages $VERSION ($BUILD) is released"
 summary OK
