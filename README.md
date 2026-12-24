@@ -28,7 +28,7 @@ I built SampleImages with [Claude Code](https://claude.com/claude-code) agents d
 4. **Tests first**: every behaviour change starts with a test that fails.
 5. **One review at the end** by independent agents that only report, never edit ([.claude/agents/](.claude/agents/)), then every finding is checked against the code before one fix pass.
 
-A good example is scrolling capture: its [spec](docs/specs/2026-12-15-scrolling-capture-design.md) ends with a section on what changed after the first version failed in Messages, and why the matcher was rebuilt, and its [plan](docs/plans/2026-12-15-scrolling-capture.md) shows the task-by-task build. [CLAUDE.md](CLAUDE.md) is what the agents read before touching the code: the rules that aren't obvious from the code itself.
+A good example is scrolling capture: its [spec](docs/specs/2026-12-15-scrolling-capture-design.md) ends with a section on what changed after the first version failed in Messages, and why the matcher was rebuilt, and its [plan](docs/plans/2026-12-15-scrolling-capture.md) shows the task-by-task build. For tests first, see [Mac: final review fixes for the restructuring](https://github.com/petethered/sampleimages-mac/commit/7bd3108): each fix has a test that was seen to fail before it (one reproduced a crash), and its message says which. [CLAUDE.md](CLAUDE.md) is what the agents read before touching the code: the rules that aren't obvious from the code itself. It's written for the private repo this one is exported from, so `mac/` there means this repo's root, and `credentials/` is a private folder that isn't here.
 
 The history is the real one, with private details (accounts, server names) replaced.
 
