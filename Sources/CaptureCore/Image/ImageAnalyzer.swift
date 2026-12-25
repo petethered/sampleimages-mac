@@ -27,9 +27,17 @@ public struct VisionAnalyzer: ImageAnalyzing {
 
     public init() {}
 
+    /// Vision's own queue. A request blocks its thread until it's done (seconds on a tall image), so
+    /// it mustn't run on Swift's cooperative pool, which has only a thread per core: a few requests
+    /// at once there stalled every other task (it hung CI on a 3-core runner).
+    private static let queue = DispatchQueue(label: "com.meezer.capturesampleimages.vision", qos: .utility,
+                                             attributes: .concurrent)
+
     public func analyze(_ image: CGImage) async -> ImageAnalysis {
-        // Detached so Vision's CPU work never runs on the caller's actor (often the main one).
-        await Task.detached(priority: .utility) { Self.run(image) }.value
+        // Off the caller's actor (often the main one) and off the cooperative pool.
+        await withCheckedContinuation { continuation in
+            Self.queue.async { continuation.resume(returning: Self.run(image)) }
+        }
     }
 
     private static func run(_ image: CGImage) -> ImageAnalysis {
