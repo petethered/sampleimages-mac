@@ -4,7 +4,9 @@ import Testing
 @testable import CaptureCore
 import CaptureTestSupport
 
+/// These tests poll and wait on real tasks: a time limit turns a hang into a named failure.
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct AppModelTests {
     // MARK: - Account
 
